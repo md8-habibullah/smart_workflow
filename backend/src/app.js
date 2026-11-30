@@ -61,12 +61,23 @@ app.use(express.json({ limit: '100kb' }));
 app.use(express.urlencoded({ extended: true, limit: '100kb' }));
 app.use('/api', apiRateLimiter);
 
+// Base API root endpoint for quick service verification
+app.get('/api', (req, res) => {
+  res.status(200).json({
+    success: true,
+    message: 'Smart Workforce & Task Allocation API is running',
+    healthCheck: '/api/health'
+  });
+});
+
 app.get('/api/health', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
   res.status(200).json({
     success: true,
     status: 'UP',
     system: 'Smart Workforce REST API',
     schemaVersion: SCHEMA_VERSION,
+    uptimeSeconds: Math.floor(process.uptime()),
     timestamp: new Date().toISOString(),
     environment: env.NODE_ENV,
     demoMode: isDemoMode(),
