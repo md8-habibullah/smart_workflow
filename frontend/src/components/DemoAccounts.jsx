@@ -6,7 +6,7 @@ import { useAuth } from '../context/AuthContext'
 import { DEMO_ACCOUNTS, DEMO_PASSWORD } from '../lib/demo'
 import { Avatar, Badge, Button, cn } from './ui'
 
-const ROLE_TONE = { 'Super Admin': 'violet', Admin: 'blue', Employee: 'green' }
+const ROLE_TONE = { Admin: 'blue', Employee: 'green' }
 
 function CopyButton({ value, label }) {
   const [copied, setCopied] = useState(false)
@@ -52,7 +52,7 @@ export default function DemoAccounts({ compact = false, className }) {
       await login(email, DEMO_PASSWORD)
       navigate('/app')
     } catch (err) {
-      toast.error(err.message)
+      toast.error(err.status === 401 ? 'Someone changed this demo password. The super admin can restore it by resetting the demo data.' : err.message)
     } finally {
       setBusy(null)
     }
@@ -89,6 +89,7 @@ export default function DemoAccounts({ compact = false, className }) {
           </li>
         ))}
       </ul>
+      <p className="border-t border-slate-100 px-4 py-2.5 text-xs text-slate-500">The super admin has its own password and is not part of the public demo.</p>
     </div>
   )
 }

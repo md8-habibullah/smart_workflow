@@ -227,7 +227,14 @@ export const taskListQuery = z.object({
 
 export const statusChangeSchema = z.object({
   status: z.enum(TASK_STATUSES),
-  note: z.string().trim().max(500).optional()
+  note: z.string().trim().max(500).optional(),
+  // Manager rating, accepted only when approving (REVIEW → COMPLETED).
+  rating: z.number().int().min(1).max(5).optional()
+});
+
+export const performanceQuerySchema = z.object({
+  days: z.coerce.number().int().min(7).max(730).optional().default(90),
+  departmentId: z.coerce.number().int().positive().optional()
 });
 
 export const autoAllocateSchema = z.object({
@@ -311,6 +318,8 @@ export const outboxQuerySchema = z.object({
 });
 
 export const forgotPasswordSchema = z.object({ email });
+
+export const resetDataSchema = z.object({ password: z.string().min(1, 'Enter your password to confirm') });
 
 export const resetWithTokenSchema = z.object({
   token: z.string().trim().regex(/^[a-f0-9]{64}$/, 'Invalid or expired reset link'),

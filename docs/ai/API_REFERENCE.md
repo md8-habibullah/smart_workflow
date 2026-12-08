@@ -45,11 +45,11 @@ Access: **Public** · **Auth** (any approved, active account) · **Admin** (`ADM
 | --- | --- | --- | --- |
 | GET | `/tasks?status&priority&projectId&employeeId&search&overdue=true&unassigned=true&limit&offset` | Auth | Employees always receive only their own tasks. Paged when `limit` is given |
 | GET | `/tasks/summary` | Auth | Same filters (status ignored) → `{ total, byStatus }` for tab badges; employees get their own counts |
-| GET | `/tasks/:id` | Admin / current or past assignee | Includes `requiredSkills`, `assignments`, `allowedTransitions`, `logged_hours`, `remaining_hours`, `is_overdue` |
+| GET | `/tasks/:id` | Admin / current or past assignee | Includes `latestReview` (admins, or the rated employee), `requiredSkills`, `assignments`, `allowedTransitions`, `logged_hours`, `remaining_hours`, `is_overdue` |
 | POST | `/tasks` | Admin | `title, description?, projectId, priority, estimatedHours, deadline (ISO), requiredSkills: [{skillId, minProficiencyLevel}]` |
 | PATCH | `/tasks/:id` | Admin | Any of the create fields; not on completed/cancelled tasks |
 | DELETE | `/tasks/:id` | Admin | Only PENDING / CANCELLED |
-| PATCH | `/tasks/:id/status` | Admin / Assignee | `status, note?`. See [TASK_WORKFLOW.md](TASK_WORKFLOW.md) |
+| PATCH | `/tasks/:id/status` | Admin / Assignee | `status, note?, rating?` (1–5, admin approval only). See [TASK_WORKFLOW.md](TASK_WORKFLOW.md) |
 | GET | `/tasks/:id/history?limit&offset` | Task access | Audit log, newest first |
 | GET | `/tasks/:id/recommendations` | Admin | `algorithmVersion`, `weights`, `eligibleCount`, `confidence`, and ranked candidates with five `scores`, `totalScore`/`preciseScore`, `warnings`, `insights` (projected finish, buffer days, displaced tasks, utilisation %, shares project, recent assignments) and ineligibility reasons. See [ALLOCATION_ENGINE.md](ALLOCATION_ENGINE.md) |
 | POST | `/tasks/auto-allocate` | Admin | `{ taskIds?, dryRun? }` (default: every unassigned PENDING task in non-archived projects; ≤ 500 ids). Returns `{ algorithmVersion, weights, stats, assignments[] (with score, confidence, runnerUp), unassignable[], applied }`. `dryRun: true` previews; otherwise applied in one transaction as `AUTO_ASSIGNED` with notifications |
@@ -67,6 +67,16 @@ Access: **Public** · **Auth** (any approved, active account) · **Admin** (`ADM
 | POST | `/tasks/:id/attachments` | Admin / Assignee | multipart field `files` (≤ 5 files, ≤ `MAX_UPLOAD_MB` each). Allowed: images, PDF, txt/md/csv/json, zip, Word/Excel/PowerPoint. Not on cancelled tasks. 403 when uploads are disabled (demo mode) |
 | GET | `/tasks/:id/attachments/:attachmentId/download?inline=1` | Task access | Streams the file; `inline=1` is honoured only for images and PDF |
 | DELETE | `/tasks/:id/attachments/:attachmentId` | Admin / uploader | The uploader can't delete once the task is completed |
+
+## Performance
+
+See [PERFORMANCE.md](PERFORMANCE.md). All accept `days` (7–730, default 90).
+
+| Method | Path | Access | Notes |
+| --- | --- | --- | --- |
+| GET | `/performance?days&departmentId` | Admin | Team summary and ranked employees |
+| GET | `/performance/me` | Auth (employee) | Own score, trend, tasks, reviews |
+| GET | `/performance/employees/:id` | Admin / Self | Same shape as `/me` |
 
 ## Employees & skills
 
@@ -101,6 +111,7 @@ Access: **Public** · **Auth** (any approved, active account) · **Admin** (`ADM
 
 | Method | Path | Notes |
 | --- | --- | --- |
+| POST | `/settings/reset-data` | `password` (the caller's own). Replaces all data with fresh demo data, keeping e-mail settings and the super admin's password. Returns `{ staysSignedIn }`: `true` for the built-in super admin; anyone else must sign in again. Wrong password → 400; rate limited like login |
 | GET | `/settings/email` | `{ settings, events, outbox }`. `settings.hasPassword` replaces the password, which is never returned |
 | PUT | `/settings/email` | `enabled, transport (SMTP or LOG), smtpHost, smtpPort, smtpSecure, smtpUser, smtpPassword?, clearPassword?, fromName, fromEmail, replyTo?, appUrl, disabledEvents[]`. An empty `smtpPassword` keeps the stored one. `SMTP` → 403 in demo mode |
 | POST | `/settings/email/test` | `to, settings?`. Sends immediately (optionally with unsaved `settings`); 400 with the SMTP error on failure; SMTP → 403 in demo mode |

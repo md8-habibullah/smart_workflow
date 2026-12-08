@@ -70,7 +70,7 @@ flutter run
 
 - **Administrator Login:**
   - Email: `admin@allocate.habibullah.dev`
-  - Password: `password123`
+  - Password: `password@123`
 - **Employee Login:**
   - Email: `john.doe@allocate.habibullah.dev`
-  - Password: `password123`
+  - Password: `password@123`

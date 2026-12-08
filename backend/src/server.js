@@ -4,7 +4,7 @@
  */
 import app from './app.js';
 import { env } from './config/env.js';
-import { db, saveDb } from './config/db.js';
+import { saveDb, abortAndSave } from './config/db.js';
 import { startMailWorker, stopMailWorker } from './services/mailService.js';
 
 const server = app.listen(env.PORT, '0.0.0.0', () => {
@@ -54,12 +54,7 @@ process.on('uncaughtException', (err, origin) => {
   try {
     stopMailWorker();
     // Never write a half-finished transaction to disk; committed writes are already saved.
-    try {
-      db.exec('ROLLBACK');
-    } catch {
-      /* no transaction was open */
-    }
-    saveDb();
+    abortAndSave();
   } catch (flushError) {
     console.error('Could not flush the database during crash:', flushError);
   }

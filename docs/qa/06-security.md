@@ -7,7 +7,7 @@ Authentication, authorisation, input handling, files, secrets and password recov
 ## Passwords
 
 ### Q: How are passwords stored?
-**[Basic]** Never in plain text. [authService.js](../../backend/src/services/authService.js) line 17 hashes them with **bcrypt** (`bcryptjs`) using `env.BCRYPT_ROUNDS` (default **10**, [env.js](../../backend/src/config/env.js) line 24). The stored value looks like `$2a$10$<22-char salt><31-char hash>`: it contains the algorithm, cost and a random **salt**. Login uses `bcrypt.compare`.
+**[Basic]** Never in plain text. [authService.js](../../backend/src/services/authService.js) line 16 hashes them with **bcrypt** (`bcryptjs`) using `env.BCRYPT_ROUNDS` (default **10**, [env.js](../../backend/src/config/env.js) line 58). The stored value looks like `$2a$10$<22-char salt><31-char hash>`: it contains the algorithm, cost and a random **salt**. Login uses `bcrypt.compare`.
 
 ### Q: What does "cost 10" mean?
 **[Intermediate]** bcrypt repeats its key setup 2^cost times. Cost 10 = 1,024 rounds ≈ tens of milliseconds per hash on a normal CPU. That is invisible for one login, but makes brute force very slow (an attacker can try only thousands of guesses per second instead of billions). Each +1 doubles the time. The tests use cost 4 to run fast ([setupEnv.js](../../backend/tests/setupEnv.js)).
@@ -19,7 +19,7 @@ Authentication, authorisation, input handling, files, secrets and password recov
 **[Basic]** `bcrypt` is a native C++ module; on modern Node it failed to install, so the original server could not start (audit defect #2). `bcryptjs` is pure JavaScript and produces the same hash format.
 
 ### Q: Why do you compare against a "dummy hash" when the e-mail doesn't exist?
-**[Hard]** [authService.js](../../backend/src/services/authService.js) lines 15 and 113:
+**[Hard]** [authService.js](../../backend/src/services/authService.js) lines 14 and 113:
 ```js
 const passwordOk = await bcrypt.compare(password, user ? user.password_hash : DUMMY_HASH);
 ```
@@ -53,7 +53,7 @@ if (account.password_changed_at && decoded.iat < Date.parse(`${account.password_
 }
 ```
 - `iat` ("issued at") is set by `jwt.sign`, in **seconds** since 1970.
-- `password_changed_at` is stored by `updatePassword` as UTC text `YYYY-MM-DD HH:MM:SS` ([userRepository.js](../../backend/src/repositories/userRepository.js) line 37). The code turns it into ISO with `Z` (UTC), parses to milliseconds and divides by 1000.
+- `password_changed_at` is stored by `updatePassword` as UTC text `YYYY-MM-DD HH:MM:SS` ([userRepository.js](../../backend/src/repositories/userRepository.js) line 39), taken from the app server's clock, the same clock that stamps tokens. The code turns it into ISO with `Z` (UTC), parses to milliseconds and divides by 1000.
 - If the token was issued **before** the password change → rejected. So a password change or reset signs out **all** other sessions.
 - `changePassword` returns a **new token** signed after the change, so the user who changed it stays logged in (lines 140–149).
 - Edge case: both have 1-second resolution and the check is `<`, so a token issued in the *same second* as the change is still accepted. That is why the tests wait 1.1 s before resetting.
@@ -61,11 +61,11 @@ if (account.password_changed_at && decoded.iat < Date.parse(`${account.password_
 ### Q: What happens if `JWT_SECRET` changes?
 **[Hard]**
 1. Every existing token fails `jwt.verify` → everyone gets 401 and must log in again (the frontend's 401 handler logs them out cleanly).
-2. If `SETTINGS_SECRET` is not set, it defaults to `JWT_SECRET` ([env.js](../../backend/src/config/env.js) line 55), so the key that encrypts the **SMTP password** also changes. The stored password can't be decrypted any more; the settings page shows `passwordReadable: false` and the super admin must re-enter it.
+2. If `SETTINGS_SECRET` is not set, it defaults to `JWT_SECRET` ([env.js](../../backend/src/config/env.js) line 66), so the key that encrypts the **SMTP password** also changes. The stored password can't be decrypted any more; the settings page shows `passwordReadable: false` and the super admin must re-enter it.
 Rotating `JWT_SECRET` is therefore a way to log out everyone, but set `SETTINGS_SECRET` separately to avoid the side effect.
 
 ### Q: What protects `JWT_SECRET` in production?
-**[Intermediate]** [env.js](../../backend/src/config/env.js) lines 31–37: with `NODE_ENV=production`, the server **refuses to start** if `JWT_SECRET` is missing or shorter than 32 characters. In development there is a fallback secret. The one exception is **public demo mode** (default on Vercel): there it falls back to a fixed demo secret and logs a warning, because the demo accounts and passwords are public anyway and a stable secret keeps sessions valid across serverless instances. The config file is now one root `.env`, which is **git-ignored**; only `.env.example` is tracked. **Honest note:** an older `backend/.env` with a development secret is still in the git history, so that value must never be reused in production.
+**[Intermediate]** [env.js](../../backend/src/config/env.js) lines 38–45: with `NODE_ENV=production`, the server **refuses to start** if `JWT_SECRET` is missing or shorter than 32 characters. In development there is a fallback secret. The one exception is **public demo mode without Turso** (temporary data, default on Vercel): there it falls back to a fixed demo secret and logs a warning, because the demo accounts and passwords are public anyway and a stable secret keeps sessions valid across serverless instances. The config file is now one root `.env`, which is **git-ignored**; only `.env.example` is tracked. **Honest note:** an older `backend/.env` with a development secret is still in the git history, so that value must never be reused in production.
 
 ### Q: Why are tokens valid for 24 hours, and is there a refresh token?
 **[Intermediate]** 24 h means a user logs in once per working day. There is **no refresh token**. Because the account is re-checked on every request, a long-ish lifetime is less risky (we can still block a user). A production design would use short access tokens (15 min) + a rotating refresh token in an httpOnly cookie.
@@ -103,7 +103,7 @@ Rotating `JWT_SECRET` is therefore a way to log out everyone, but set `SETTINGS_
 ## Injection and XSS
 
 ### Q: How do you prevent SQL injection?
-**[Basic]** All SQL uses **parameterised queries**: values are passed as `?` parameters and bound by SQLite (`stmt.bind(params)` in [db.js](../../backend/src/config/db.js)), never concatenated into SQL. Search uses `LIKE ?` with `%${search}%` as the parameter value. Dynamic `UPDATE … SET` lists (e.g. `updateTaskFields`) build column names only from a **fixed allow-list** in code, never from user keys. Inputs are also validated by Zod first.
+**[Basic]** All SQL uses **parameterised queries**: values are passed as `?` parameters and bound by SQLite (`stmt.bind` in [drivers/sqljs.js](../../backend/src/config/drivers/sqljs.js), statement `args` in [drivers/libsql.js](../../backend/src/config/drivers/libsql.js)), never concatenated into SQL. Search uses `LIKE ?` with `%${search}%` as the parameter value. Dynamic `UPDATE … SET` lists (e.g. `updateTaskFields`) build column names only from a **fixed allow-list** in code, never from user keys. Inputs are also validated by Zod first.
 
 ### Q: Is there any place where a value is put directly into SQL text?
 **[Hard]** Only trusted, non-user values: `PRAGMA user_version = ${version}` uses the loop counter in migrations; `migrate.js` uses table names read from `sqlite_master`; repository code adds constant fragments like `AND is_read = 0`. No request data is ever interpolated.
@@ -146,16 +146,16 @@ So `..%2F..%2F.env` → 404 (tested: "refuses path tricks on the public avatar r
 ## Other protections
 
 ### Q: What rate limiting do you have?
-**[Basic]** [rateLimiters.js](../../backend/src/middleware/rateLimiters.js) (express-rate-limit, per IP): login, register, forgot-password and reset-password are limited to **50 requests per 15 minutes**; the whole `/api` is limited to **600 per minute**. Disabled in tests. Behind a proxy (Vercel, or `TRUST_PROXY=true`) the app sets `trust proxy`, so the limit uses the real client IP from `X-Forwarded-For` instead of the proxy's IP ([app.js](../../backend/src/app.js) line 34). Limitation: counters are in memory (reset on restart, not shared between servers or serverless instances).
+**[Basic]** [rateLimiters.js](../../backend/src/middleware/rateLimiters.js) (express-rate-limit, per IP): login, register, forgot-password and reset-password are limited to **50 requests per 15 minutes**; the whole `/api` is limited to **600 per minute**. Disabled in tests. Behind a proxy (Vercel, or `TRUST_PROXY=true`) the app sets `trust proxy`, so the limit uses the real client IP from `X-Forwarded-For` instead of the proxy's IP ([app.js](../../backend/src/app.js) line 35). Limitation: counters are in memory (reset on restart, not shared between servers or serverless instances).
 
 ### Q: What does Helmet do?
-**[Basic]** `app.use(helmet())` ([app.js](../../backend/src/app.js) line 35) sets HTTP security headers: `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options`/frame-ancestors (anti-clickjacking), `Strict-Transport-Security`, `Referrer-Policy`, and more. We also disable `X-Powered-By` so attackers don't see "Express".
+**[Basic]** `app.use(helmet())` ([app.js](../../backend/src/app.js) line 36) sets HTTP security headers: `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options`/frame-ancestors (anti-clickjacking), `Strict-Transport-Security`, `Referrer-Policy`, and more. We also disable `X-Powered-By` so attackers don't see "Express".
 
 ### Q: How is CORS configured?
-**[Intermediate]** [app.js](../../backend/src/app.js) lines 42–54: in development any origin is accepted (Vite may use different ports); in **production** only origins in `ALLOWED_ORIGINS` are allowed. Requests without an `Origin` header (same-origin, curl) are allowed. In normal use the frontend is same-origin (Vite proxy or Express serving `dist`), so CORS is rarely needed.
+**[Intermediate]** [app.js](../../backend/src/app.js) lines 43–55: in development any origin is accepted (Vite may use different ports); in **production** only origins in `ALLOWED_ORIGINS` are allowed. Requests without an `Origin` header (same-origin, curl) are allowed. In normal use the frontend is same-origin (Vite proxy or Express serving `dist`), so CORS is rarely needed.
 
 ### Q: What other input limits exist?
-**[Basic]** JSON body max **100 KB** (app.js line 56); Zod limits on every string (titles 200, comments 2000, notes 500…), numbers (estimated hours ≤ 1000, capacity ≤ 24), arrays (≤ 20 required skills); ids must be positive integers (`parseId`) → 400 instead of a crash.
+**[Basic]** JSON body max **100 KB** (app.js line 57); Zod limits on every string (titles 200, comments 2000, notes 500…), numbers (estimated hours ≤ 1000, capacity ≤ 24), arrays (≤ 20 required skills); ids must be positive integers (`parseId`) → 400 instead of a crash.
 
 ### Q: Do error messages leak internal details?
 **[Basic]** No. Unknown errors return "Internal server error occurred." with status 500 and a short random **`reference`** id; the full error is logged on the server as `[Unhandled Error <reference>]`, so a user can quote the id and the developer can find the log line ([errorHandler.js](../../backend/src/middleware/errorHandler.js) lines 97–105). The stack trace is added to the response **only when `NODE_ENV=development`**; in production and tests it is never sent (tested in [errors.test.js](../../backend/tests/errors.test.js)). SQLite constraint errors are translated into neutral messages (409/400), and malformed JSON, oversized bodies and bad charsets get 400/413/415 instead of a 500.
@@ -205,7 +205,7 @@ sequenceDiagram
     API->>DB: update password (+ password_changed_at), mark tokens used, notify
     API-->>U: 200 — all old sessions are now invalid
 ```
-Code: [authService.js](../../backend/src/services/authService.js) lines 164–208, [emailRepository.js](../../backend/src/repositories/emailRepository.js) lines 175–191.
+Code: [authService.js](../../backend/src/services/authService.js) lines 163–207, [emailRepository.js](../../backend/src/repositories/emailRepository.js) lines 175–191.
 
 ### Q: Why store only the SHA-256 hash of the reset token?
 **[Hard]** The token works like a temporary password. If the database leaked (backup, copied file), plain tokens would let an attacker reset any account with a pending link. With only `sha256(token)` stored, the attacker can't reverse it. SHA-256 (fast) is fine here — unlike for passwords — because the token is **32 random bytes** (256 bits of entropy): brute force is impossible, so slowness adds nothing. The `token_hash` column is UNIQUE for fast lookup.
@@ -231,7 +231,7 @@ Code: [authService.js](../../backend/src/services/authService.js) lines 164–20
 ## Public demo mode
 
 ### Q: The Vercel demo lets anyone sign in as admin. How do you stop visitors from locking each other out?
-**[Hard]** Demo mode (`isDemoMode()` in [env.js](../../backend/src/config/env.js), default on Vercel) adds guards in [utils/demo.js](../../backend/src/utils/demo.js). For the built-in accounts (e-mail ending `@allocate.habibullah.dev`) the API refuses with **403** "Public demo: …": changing the password (self or by an admin), changing the role, deactivating, editing the profile; and forgot-password never issues reset links for them (anyone could read the outbox). Accounts that visitors register themselves are fully manageable. Everything else (tasks, allocation, approvals) works normally, and the in-memory database is reseeded on every cold start, so damage is temporary. Tested in [demo.test.js](../../backend/tests/demo.test.js).
+**[Hard]** Demo mode (`isDemoMode()` in [env.js](../../backend/src/config/env.js), default on Vercel) adds guards in [utils/demo.js](../../backend/src/utils/demo.js). For the built-in accounts (e-mail ending `@allocate.habibullah.dev`) the API refuses with **403** "Public demo: …": an admin resetting their password, changing the role, deactivating, editing the profile; and forgot-password never issues reset links for them (anyone could read the outbox). A signed-in user **can** change their own password (it needs the old one); if a visitor does that to a shared demo account, the super admin restores it with the data reset. Accounts that visitors register themselves are fully manageable. Everything else (tasks, allocation, approvals) works normally, and the in-memory database is reseeded on every cold start, so damage is temporary. Tested in [demo.test.js](../../backend/tests/demo.test.js).
 
 ### Q: What else is switched off in demo mode, and why?
 **[Intermediate]**
@@ -241,6 +241,9 @@ Code: [authService.js](../../backend/src/services/authService.js) lines 164–20
 - `GET /api/auth/options` reports `demoMode` and `uploadsEnabled`, so the UI can show a "Public demo" notice and hide or disable upload controls.
 
 ---
+
+### Q: A "reset everything" button is dangerous. How is it protected?
+**[Hard]** Four layers: the route is behind `authenticate` and `requireSuperAdmin`; the request must carry the caller's **password**, so an unattended session is not enough; it is rate limited like login; and an ordinary admin cannot change, reset or deactivate a super admin account, so the public demo admin cannot take that power. The reset runs in one transaction, ends other sessions and does not reuse ids. **Honest note:** the default super admin password is simple and visible in the source code; so the owner should change it from the profile page (resets keep it). A real system would have no default at all.
 
 ## OWASP Top 10 (2021) mapping
 

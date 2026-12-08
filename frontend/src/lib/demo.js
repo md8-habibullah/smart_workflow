@@ -1,13 +1,10 @@
-/** Seeded demo accounts (see backend/src/config/seedData.js). Every password is the same. */
-export const DEMO_PASSWORD = 'password123'
+/**
+ * Built-in accounts anyone may try (see backend/src/config/demoAccounts.js). The super admin has its own
+ * password and is deliberately not listed here.
+ */
+export const DEMO_PASSWORD = 'password@123'
 
 export const DEMO_ACCOUNTS = [
-  {
-    role: 'Super Admin',
-    name: 'Chief Super Admin',
-    email: 'superadmin@allocate.habibullah.dev',
-    description: 'Full control, including creating other admins and changing roles.',
-  },
   {
     role: 'Admin',
     name: 'System Administrator',

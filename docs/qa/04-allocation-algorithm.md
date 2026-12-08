@@ -165,7 +165,7 @@ The average-score gain over in-order greedy is small because random data rarely 
 You could approximate with min-cost flow over "capacity slots", but the costs would still ignore the EDF interaction between tasks in one person's queue. Regret-based greedy re-scores after every pick, stays explainable ("served first because only Rahim can do it"), and is fast. Honest note: it is a strong heuristic, **not a proven optimum**.
 
 ### Q: Why does auto-assign run the engine inside the transaction?
-**[Intermediate]** So the decision and the write happen on the **same snapshot**. `autoAssignTask` ([taskService.js](../../backend/src/services/taskService.js) lines 290–298) computes the ranking with `tx` and assigns in the same `withTransaction`. Nobody can change workloads in between. Auto-allocate does the same: the dry run is only a preview; applying **re-plans inside the transaction**, so it is consistent even if data changed after the preview.
+**[Intermediate]** So the decision and the write happen on the **same snapshot**. `autoAssignTask` ([taskService.js](../../backend/src/services/taskService.js) lines 305–313) computes the ranking with `tx` and assigns in the same `withTransaction`. Nobody can change workloads in between. Auto-allocate does the same: the dry run is only a preview; applying **re-plans inside the transaction**, so it is consistent even if data changed after the preview.
 
 ### Q: Does manual assignment also check eligibility?
 **[Intermediate]** Yes. `assignWithin` (line 218) calls `assertAssignableEmployee` (exists, EMPLOYEE, active, approved; line 89) and `assertEligible` (line 100), which runs the engine and refuses an ineligible person unless `force` is true. Before the rebuild, assign accepted any id (audit defect #7).

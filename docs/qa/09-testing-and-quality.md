@@ -1,6 +1,6 @@
 # 09 · Testing and Quality
 
-Test strategy, what the 161 backend tests cover, how to run them, and what is not tested.
+Test strategy, what the 185 backend tests cover, how to run them, and what is not tested.
 Tests live in [backend/tests/](../../backend/tests).
 
 ---
@@ -13,16 +13,18 @@ Tests live in [backend/tests/](../../backend/tests).
 | [allocation.test.js](../../backend/tests/allocation.test.js) | **16** | Pure scoring core (10): weights sum to 1; expertise conservation; EDF simulation; displacement detection; on-time/late ranges; utilisation horizon; fairness decay; regret planner serves the most constrained task first; unassignable tasks; weighted total. Live data (6): membership; deadline-fit penalty; free, rested people preferred; remaining hours; 404 unknown task; auto-allocate dry run then apply |
 | [auth.test.js](../../backend/tests/auth.test.js) | **11** | Registration validation; demo login; no master-password backdoor; case-insensitive e-mail; PENDING → approve → login; invalid department; `/auth/me`; missing/malformed/forged tokens; change password; public department list |
 | [crud.test.js](../../backend/tests/crud.test.js) | **10** | Departments (counts, duplicates, delete rules), skills (protected when used), employee self-managed skills, employee filters/profile/validation, projects (validation, members, archive), employees can't create projects |
-| [demo.test.js](../../backend/tests/demo.test.js) | **6** | Public demo mode (switched on for this file only): announced via `/health` and `/auth/options`; built-in accounts protected from lock-outs; self-registered accounts fully manageable; uploads refused before anything is written; LOG-only e-mail; no reset links for built-in accounts |
+| [dataReset.test.js](../../backend/tests/dataReset.test.js) | **10** | Super admin data reset: every table covered; super admin only; wrong password changes nothing; damage by others undone; all dates from today; owner stays signed in, other sessions end; ids not reused; files removed, e-mail settings kept; works in demo mode; the owner's chosen password survives |
+| [demo.test.js](../../backend/tests/demo.test.js) | **7** | Public demo mode (switched on for this file only): announced via `/health` and `/auth/options`; built-in accounts protected from lock-outs by others; anyone signed in can change their own password (old one required); self-registered accounts fully manageable; uploads refused before anything is written; LOG-only e-mail; no reset links for built-in accounts |
 | [email.test.js](../../backend/tests/email.test.js) | **16** | Super-admin only; validation; encrypted password never returned; nothing queued while disabled; notifications → outbox; disabled events; rollback sends nothing; test e-mail + SMTP error; retry/backoff/FAILED/manual retry; outbox list/preview/clear; rejected applicant mail; forgot password (503 when disabled, no enumeration, single use, old sessions revoked, newer link wins); change password returns fresh token |
 | [errors.test.js](../../backend/tests/errors.test.js) | **18** | Over HTTP (14): malformed JSON 400, body too large 413, bad charset 415, unknown route 404 JSON, wrong method 405 + `Allow` (also on nested routers), Zod 400 with fields, UNIQUE 409, invalid/missing JWT 401, forbidden role 403, malformed percent-encoding 400, invalid id 400, missing resource 404. Unit (4) on `errorHandler`: multer size 413, JWT errors 401, 500 with `reference` and no stack outside development, delegation when headers were already sent |
 | [health.test.js](../../backend/tests/health.test.js) | **1** | `GET /api/health` → 200 UP |
-| [migrations.test.js](../../backend/tests/migrations.test.js) | **4** | Migration 6 on a database seeded before it: reaches the latest version; demo accounts move to `@allocate.habibullah.dev` keeping the local part; an account whose new address is taken is left alone; sender address and outbox rewritten |
+| [migrations.test.js](../../backend/tests/migrations.test.js) | **7** | Migration 6 on a database seeded before it (4): demo accounts move to `@allocate.habibullah.dev`, taken addresses left alone, sender and outbox rewritten. Migration 8 (3): super admin gets its own password, old demo passwords replaced, chosen passwords and outside accounts untouched |
 | [pagination.test.js](../../backend/tests/pagination.test.js) | **18** (5 via `it.each` + 13) | Full array + `X-Total-Count` without paging; consecutive pages; offset past the end; total respects filters; employee scoping while paging; invalid paging → 400 (5 cases); header exposed to CORS; `/tasks/summary` counts and scoping; paging of employees, admin users, task history, notifications (shape kept) and the outbox |
+| [performance.test.js](../../backend/tests/performance.test.js) | **10** | Pure scoring core (6): delivery, quality with ratings, estimate accuracy, weight re-normalisation, grades and quadrants, weekdays. API (4): ranking and reasons; department filter and period validation; employees see only themselves; rating stored on approval only |
 | [reports.test.js](../../backend/tests/reports.test.js) | **10** (5 via `it.each` + 5) | All 5 reports for admins; overdue task flagged; project progress; admin and employee dashboards; notifications list/mark/clear |
 | [uploads.test.js](../../backend/tests/uploads.test.js) | **18** | Attachments (multi-upload, non-assignee blocked + file removed, dangerous types, size limit, at least one file, inline only for images/PDF, access on download, delete rules, files removed when task deleted); avatars (upload/serve/replace/remove, images ≤ 2 MB, path tricks); role management (admins can't change roles, promotion takes effect + notifies, warning about active tasks, no self role change, unapproved accounts, password reset rules) |
 | [workflow.test.js](../../backend/tests/workflow.test.js) | **15** | Task creation validation; required skills; ranking; force rules; invalid employees; assign + notify + no double assign; reassign; work logs and auto IN_PROGRESS; state machine; audit history; comments; cancel/reopen/delete; auto-assign; nobody eligible; unassign |
-| **Total** | **161** | 13 files |
+| **Total** | **185** | 15 files |
 
 ---
 
@@ -30,7 +32,7 @@ Tests live in [backend/tests/](../../backend/tests).
 **[Basic]** Mostly **integration tests** (API tests) with **Jest + supertest**. Each test sends real HTTP requests to the real Express app (`supertest(app)` without opening a port), through real middleware, services and SQL, against a real (in-memory) SQLite database with the demo seed data. A few **unit tests** check pure functions (`skillComponentScore`, `WEIGHTS`). We chose integration tests because most bugs we found were in the **interaction** of layers (permissions, transactions, SQL), not in isolated functions.
 
 ### Q: How many tests are there and how did you count them?
-**[Basic]** **161** tests in 13 files (table above). `it.each([...])` creates one test per row, so `access.test.js` has 10 `it(...)` blocks + 8 generated = 18, `pagination.test.js` has 13 + 5 = 18, and `reports.test.js` has 5 + 5 = 10. The other files have plain `it(...)` blocks only: 143 `it(...)` + 18 generated = 161. Jest prints the total when you run `npm test`.
+**[Basic]** **185** tests in 15 files (table above). `it.each([...])` creates one test per row, so `access.test.js` has 10 `it(...)` blocks + 8 generated = 18, `pagination.test.js` has 13 + 5 = 18, and `reports.test.js` has 5 + 5 = 10. The other files have plain `it(...)` blocks only: 167 `it(...)` + 18 generated = 185. Jest prints the total when you run `npm test`.
 
 ### Q: How do you run the tests?
 **[Basic]**
@@ -50,7 +52,7 @@ process.env.BCRYPT_ROUNDS = '4';         // fast hashing in tests
 process.env.JWT_SECRET = 'test_secret_key_that_is_long_enough_123';
 process.env.UPLOAD_DIR = `${TEMP}/swta-test-uploads`;   // uploaded files go outside the project
 ```
-Jest loads modules separately for every test file, so `db.js` runs again → a **fresh in-memory database** with migrations and seed data. Tests inside one file share that database and run in order (so later tests may depend on earlier ones, e.g. create → assign → log → review).
+Jest loads modules separately for every test file, so `db.js` runs again → a **fresh in-memory database** with migrations and seed data. Tests inside one file share that database and run in order (so later tests may depend on earlier ones, e.g. create → assign → log → review). The same suite also runs against the Turso driver with a local libSQL database: `TURSO_DATABASE_URL=:memory: npm test`.
 
 ### Q: How do tests log in?
 **[Basic]** [helpers.js](../../backend/tests/helpers.js) has `login(email)` (caches the token per e-mail) and `api(token).get/post/patch/put/delete(url)`, a thin wrapper that adds the `Authorization` header. `ACCOUNTS` lists the seed users.

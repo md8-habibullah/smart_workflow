@@ -9,26 +9,26 @@ These are the questions a teacher asks to check that **you really built and unde
 ## A. Database and persistence
 
 ### Q: sql.js keeps the DB in memory. What happens to data if the process crashes between a write and `saveDb()`?
-**[Hard]** That single last write is lost, but the file is **never corrupted**.
-- In `query()` the statement and `saveDb()` run back-to-back in the same queued function ([db.js](../../backend/src/config/db.js) lines 136–142); in a transaction, `saveDb()` runs right after `COMMIT` (line 164). The window is very small, but it exists.
-- `saveDb()` writes to `smart_workflow.db.tmp` and then `rename`s it over the real file (lines 39–41). A rename on the same disk is atomic, so after a crash the file is either the complete old version or the complete new version.
+**[Hard]** This is about the default file store (with Turso, a committed write is already on the server). That single last write is lost, but the file is **never corrupted**.
+- In `query()` the statement and `saveDb()` run back-to-back in the same queued function ([db.js](../../backend/src/config/db.js) lines 87–94); in a transaction, `saveDb()` runs right after `COMMIT` (line 116). The window is very small, but it exists.
+- `saveDb()` writes to `smart_workflow.db.tmp` and then `rename`s it over the real file ([drivers/sqljs.js](../../backend/src/config/drivers/sqljs.js) lines 90–92). A rename on the same disk is atomic, so after a crash the file is either the complete old version or the complete new version.
 - An uncommitted transaction is never saved, so half-done multi-step operations can't appear on disk.
 
-*Teacher may follow up: "So your durability is weaker than real SQLite?"* — Yes. Native SQLite writes a journal/WAL and calls `fsync`; we do neither, and a failed save is only logged (line 43) while the client still gets 200. For a demo-scale system that is acceptable; for production I'd use native SQLite in WAL mode or PostgreSQL.
+*Teacher may follow up: "So your durability is weaker than real SQLite?"* — Yes. Native SQLite writes a journal/WAL and calls `fsync`; we do neither, and a failed save is only logged (drivers/sqljs.js line 94) while the client still gets 200. For a demo-scale system that is acceptable; for production I'd use native SQLite in WAL mode or PostgreSQL.
 
 ### Q: Why not use MySQL or PostgreSQL?
 **[Intermediate]**
 - **Zero installation**: examiners and teammates run `npm install && npm run dev` and it works; no DB server, user, password or port.
 - **One file** = easy backup, reset and hand-in.
 - SQLite still gives real SQL: transactions, foreign keys, CHECK, UNIQUE, partial indexes, generated columns, CTEs.
-- The code is ready to switch: all SQL lives in repositories, all connection logic in `db.js`.
+- The code can switch engines: all SQL lives in repositories, all connection logic in `db.js` and its drivers. We proved it by adding Turso (hosted SQLite) without changing repository SQL.
 
 *Follow up: "What would change for PostgreSQL?"* — Replace `db.js` with a `pg` pool, drop the global queue (Postgres handles concurrency with row locks and MVCC), change `?` placeholders to `$1`, `DATETIME('now')` to `NOW()`, `INSERT OR IGNORE` to `ON CONFLICT DO NOTHING`, and run the transaction callback on one pooled client. Services and controllers stay unchanged.
 
 ### Q: Why a queue instead of a mutex?
 **[Hard]** Our "queue" **is** a mutex — an async one with a fair waiting line:
 ```js
-// db.js lines 124-130
+// db.js lines 73-79
 let tail = Promise.resolve();
 const runExclusive = (fn) => {
   const run = tail.then(fn);
@@ -46,32 +46,32 @@ const runExclusive = (fn) => {
 **[Hard]**
 1. Both requests reach `assignTask`, which runs inside `withTransaction` → the queue runs them **one after another**.
 2. The first transaction loads the task (unassigned), runs the eligibility engine, inserts the assignment, sets status ASSIGNED, writes history and notifications, commits.
-3. The second transaction then loads the task, sees `assigned_employee_id` is set and throws **409 "Task is already assigned. Use reassignment instead."** ([taskService.js](../../backend/src/services/taskService.js) line 265).
+3. The second transaction then loads the task, sees `assigned_employee_id` is set and throws **409 "Task is already assigned. Use reassignment instead."** ([taskService.js](../../backend/src/services/taskService.js) line 280).
 4. Even if the service had a bug, the **partial unique index** `uq_assignments_one_current` would reject a second current assignment at the database level.
 The second admin sees the error toast and the refreshed task.
 
 ### Q: What happens if two server processes use the same `.db` file?
-**[Hard]** They will **lose each other's data**. Each process reads the file once at start and keeps its own in-memory copy. When process A saves, it overwrites the file with A's copy, erasing anything B saved, and vice versa ("last writer wins"). There is no file locking. So: **exactly one server per database file**. To scale horizontally, switch to a client–server database.
+**[Hard]** They will **lose each other's data**. Each process reads the file once at start and keeps its own in-memory copy. When process A saves, it overwrites the file with A's copy, erasing anything B saved, and vice versa ("last writer wins"). There is no file locking. So: **exactly one server per database file**. To scale horizontally, use a database server: that is what the Turso option does.
 
 ### Q: I open the `.db` file in DB Browser and change a task title while the server runs. What happens?
 **[Intermediate]** The server doesn't see the change (it never re-reads the file), and the next write through the app overwrites the file with the server's in-memory state, so the manual change disappears. Correct way: stop server → edit → start. ([03-database.md](03-database.md), section "How the .db file is used directly in code".)
 
 ### Q: Your system claims to be ACID. Which isolation level do you have?
-**[Hard]** Effectively **SERIALIZABLE**, because transactions literally run one at a time (serial execution through the queue). No dirty reads, non-repeatable reads, phantoms or lost updates are possible between requests. The price is zero parallelism for database work — acceptable because each operation takes microseconds to milliseconds in memory.
+**[Hard]** Effectively **SERIALIZABLE** for changes. With the sql.js file, everything runs one at a time through the queue, so no dirty reads, phantoms or lost updates are possible. With Turso, write transactions are still one at a time (queued per server, and Turso allows one writer overall), while reads outside a transaction run in parallel and only ever see committed data. Every check-then-write rule is inside `withTransaction`, so it holds in both.
 
 ### Q: Why `BEGIN IMMEDIATE` if there is only one connection?
 **[Hard]** With one connection and the queue, `BEGIN` and `BEGIN IMMEDIATE` behave the same in practice. `IMMEDIATE` states the intent ("this transaction will write, take the write lock now"), and would be the correct choice if the code moved to native SQLite with multiple connections, where a deferred `BEGIN` can fail later with `SQLITE_BUSY` when upgrading from read to write.
 
 ### Q: Why do you run `PRAGMA foreign_keys = ON` before every single query?
-**[Hard]** SQLite foreign keys are a **per-connection setting, off by default**. The comment in [db.js](../../backend/src/config/db.js) line 64 explains that `db.export()` (called by every `saveDb()`) resets connection pragmas in sql.js. So after the first save, FKs would silently stop being enforced. Re-enabling before each statement/transaction (lines 138, 155) guarantees cascades and FK checks always work. The cost is negligible.
+**[Hard]** SQLite foreign keys are a **per-connection setting, off by default**. The comment in [drivers/sqljs.js](../../backend/src/config/drivers/sqljs.js) line 43 explains that `db.export()` (called on every save) resets connection pragmas in sql.js, so after the first save they would silently stop being enforced. Re-enabling before each statement and transaction (lines 56 and 60) guarantees cascades and FK checks work. The cost is negligible. Turso has them on already; the Turso driver checks at startup and refuses to run otherwise.
 
 ### Q: A migration fails halfway. What state is the database in?
-**[Intermediate]** The state **before** that migration. `runMigrations` wraps each migration **and** its `PRAGMA user_version = N` in one transaction; on error it rolls back and throws "Database migration N failed", so the server doesn't start with a half-migrated schema. Earlier migrations that succeeded stay committed. And before any upgrade, a backup copy was made in `backend/data/backups/`.
+**[Intermediate]** The state **before** that migration. `runMigrations` wraps each migration **and** its version bump in one transaction; on error it rolls back and throws "Database migration N failed", so the server doesn't start with a half-migrated schema. Earlier migrations that succeeded stay committed. With the file store, a backup copy was also made in `backend/data/backups/` before the upgrade.
 
-*Follow up: "Why not a `migrations` table like Flyway?"* — `PRAGMA user_version` is built into the SQLite file header, needs no extra table, and is enough for a linear list of migrations. A table would be better if we needed checksums or out-of-order migrations.
+*Follow up: "Why not a `migrations` table like Flyway?"* — For the file, `PRAGMA user_version` is built into the SQLite header and is enough for a linear list. Turso does not allow writing that pragma, so there we use a small `_schema_version` table. A richer table would be needed for checksums or out-of-order migrations.
 
 ### Q: What if the disk is full?
-**[Hard]** `saveDb()` catches the error and logs "Failed to save SQLite DB to disk" (line 43). The change stays in memory and the API returns success, so the user thinks it was saved; if the server then restarts, those changes are lost. Honest limitation. Improvement: make `saveDb` throw inside `withTransaction` so the request fails (and maybe roll back the in-memory change by reloading from disk), plus monitoring/alerts on disk space.
+**[Hard]** `saveDb()` catches the error and logs "Failed to save SQLite DB to disk" (drivers/sqljs.js line 94). The change stays in memory and the API returns success, so the user thinks it was saved; if the server then restarts, those changes are lost. Honest limitation. Improvement: make `saveDb` throw inside `withTransaction` so the request fails (and maybe roll back the in-memory change by reloading from disk), plus monitoring/alerts on disk space.
 
 ### Q: Why do you seed with relative dates like `'+5 days'`?
 **[Basic]** So the demo data is always realistic **relative to today**: some tasks are due soon, one is overdue, some were completed last week. With fixed dates, after a few months every task would be overdue and the dashboards would look broken during the viva.
@@ -115,7 +115,7 @@ And editing the `role` inside the JWT is useless: the signature breaks, and the 
 **[Intermediate]** No. The response is the same 200 message for known and unknown e-mails, and unknown ones queue nothing (tested). Login also returns the same message for "no such user" and "wrong password", and uses a dummy bcrypt compare so timing is similar. Small residual risk: known e-mails do a little extra DB work; rate limiting (50 per 15 min per IP) makes measuring this impractical.
 
 ### Q: Your rate limiter is per IP. What if the app runs behind a reverse proxy?
-**[Hard]** Then every request appears to come from the proxy's IP, so all users share one counter (and one attacker can block everyone). Express needs `app.set('trust proxy', 1)` to read the real client IP from `X-Forwarded-For`. Our [app.js](../../backend/src/app.js) (line 34) sets it when `TRUST_PROXY` is on, which is the default on Vercel and can be set with `TRUST_PROXY=true` behind Nginx. It is **off** by default elsewhere on purpose: without a proxy, trusting `X-Forwarded-For` would let any client fake its IP and dodge the limit. The value `1` trusts exactly one hop.
+**[Hard]** Then every request appears to come from the proxy's IP, so all users share one counter (and one attacker can block everyone). Express needs `app.set('trust proxy', 1)` to read the real client IP from `X-Forwarded-For`. Our [app.js](../../backend/src/app.js) (line 35) sets it when `TRUST_PROXY` is on, which is the default on Vercel and can be set with `TRUST_PROXY=true` behind Nginx. It is **off** by default elsewhere on purpose: without a proxy, trusting `X-Forwarded-For` would let any client fake its IP and dodge the limit. The value `1` trusts exactly one hop.
 
 *Follow up: "And with several serverless instances?"* — Each instance has its own in-memory counter, so the effective limit is higher. A shared store (Redis) would fix that.
 
@@ -123,11 +123,11 @@ And editing the `role` inside the JWT is useless: the signature breaks, and the 
 **[Intermediate]** The database wins. `authenticate` builds `req.user.role` and `isAdmin` from the freshly loaded account, not from the token ([authMiddleware.js](../../backend/src/middleware/authMiddleware.js) lines 52–60). A demoted admin loses access on their next request; a promoted employee gains it immediately (tested: "lets a super admin promote an employee; it applies immediately").
 
 ### Q: Task ids are sequential (1, 2, 3…). Can an employee read other tasks by guessing ids (IDOR)?
-**[Intermediate]** Guessing is easy, but access is checked on every task endpoint: `getTaskForUser` allows admins or employees who were **ever** assigned; otherwise 403 ([taskService.js](../../backend/src/services/taskService.js) lines 44–50). Comments, work logs, attachments and history all call it first. Tested: "forbids reading another employee's task, comments or work logs". (A 403 instead of 404 reveals that the id exists — minor, since ids are sequential anyway.)
+**[Intermediate]** Guessing is easy, but access is checked on every task endpoint: `getTaskForUser` allows admins or employees who were **ever** assigned; otherwise 403 ([taskService.js](../../backend/src/services/taskService.js) lines 45–51). Comments, work logs, attachments and history all call it first. Tested: "forbids reading another employee's task, comments or work logs". (A 403 instead of 404 reveals that the id exists — minor, since ids are sequential anyway.)
 
 ### Q: Explain one security bug you found and fixed.
 **[Hard]** Two good examples:
-1. **Login backdoor (critical)**: the original code had `if (!isMatch && password === 'password123') isMatch = true`, so anyone could log into **any** account with `password123`. And the seeded hash didn't even match that password, which is why the backdoor was added. Fix: removed it, seed hashes generated with bcrypt at seed time, and **migration 2** repairs old databases by replacing the legacy hash ([schema.js](../../backend/src/config/schema.js) lines 17–19, 220–222). Test: "rejects wrong passwords (no master-password backdoor)".
+1. **Login backdoor (critical)**: the original code had `if (!isMatch && password === 'password123') isMatch = true`, so anyone could log into **any** account with `password123`. And the seeded hash didn't even match that password, which is why the backdoor was added. Fix: removed it, seed hashes generated with bcrypt at seed time, and **migration 2** repairs old databases by replacing the legacy hash ([schema.js](../../backend/src/config/schema.js) lines 19–21, 222). Test: "rejects wrong passwords (no master-password backdoor)".
 2. **Privilege escalation (high)**: a regular ADMIN could promote anyone to SUPER_ADMIN. Fix: role changes are super-admin only, no self-change, last super admin protected. Tests in [uploads.test.js](../../backend/tests/uploads.test.js) "Role management".
 
 *Follow up: "How did you find it?"* — By reading the code with a checklist ("who can call this, and what can they change?") and by writing tests from an attacker's point of view.
@@ -232,23 +232,23 @@ The current layering makes each step local.
 ### Q: Why do employees get 404 (not 403) for an archived project?
 **[Intermediate]** For employees, archived projects are treated as non-existent ([projectController.js](../../backend/src/controllers/projectController.js) line 30): they are hidden from lists, so the detail page behaves consistently. Admins still see them (with `includeArchived=true`).
 
-### Q: Why does `normaliseParams` convert booleans and `undefined`?
-**[Intermediate]** sql.js can only bind numbers, strings, `null` and byte arrays. SQLite has no boolean type, so `true/false` become `1/0`, and `undefined` (common for optional fields) becomes `NULL` instead of throwing ([db.js](../../backend/src/config/db.js) lines 93–98).
+### Q: Why does `normalise` convert booleans and `undefined`?
+**[Intermediate]** `normalise` in the drivers exists because sql.js can only bind numbers, strings, `null` and byte arrays. SQLite has no boolean type, so `true/false` become `1/0`, and `undefined` (common for optional fields) becomes `NULL` instead of throwing ([drivers/sqljs.js](../../backend/src/config/drivers/sqljs.js) line 23).
 
 ---
 
 ## G. Deployment, pagination and the v2 algorithm
 
-### Q: You deploy to serverless, but your database lives in memory. Isn't that a contradiction?
-**[Hard]** It would be for a production system, so the Vercel deployment is explicitly a **public demo**, not production. Serverless gives a free HTTPS link, a CDN for the React build and zero server maintenance, which is exactly what a demo for examiners needs. The price: the disk is read-only and instances are short-lived, so `DB_FILE` is forced to `:memory:` and every cold start runs migrations and the seed (one bcrypt hash of the demo password, relative dates, so the demo always looks fresh). We turned that weakness into a feature: the demo **heals itself**, and nothing a visitor does is permanent. Other costs: a cold start is slower (load the sql.js WebAssembly, migrate, seed), there is no background mail worker (on-demand delivery instead), and per-instance memory (DB, rate-limit counters) is not shared. A permanent deployment uses single-server mode on a disk, or Turso/libSQL behind `db.js`.
+### Q: Serverless functions have no permanent disk. Where does your data go on Vercel?
+**[Hard]** To **Turso**, a hosted SQLite database, when its URL and token are set: every function instance reads and writes the same data. Without them the demo falls back to an in-memory database seeded on each cold start, which is temporary. Serverless still has costs: cold starts, no background mail worker (on-demand delivery), per-instance rate-limit counters, and uploaded files are not kept. The function runs in Singapore, next to the database, because each query is a network call.
 
-*Follow up: "Then why not just use a hosted database?"* — It would add an external account and network latency on every query for a demo whose data is meant to be thrown away. The repository layer keeps the switch small when it is needed.
+*Follow up: "Why Turso and not PostgreSQL?"* — It is SQLite, so our schema, migrations and queries work unchanged. Only a second driver and some batching were needed.
 
 ### Q: Two visitors on the Vercel demo see different data. Is that a bug?
-**[Hard]** It is a known consequence of the design, not a bug. Under load Vercel runs **several instances** of the function; each has its own in-memory database seeded at its own cold start. Visitor A's change lives in instance 1; if visitor B is routed to instance 2, they don't see it, and either change disappears when its instance is recycled. The UI says so ("Public demo" notice: data is temporary). Making it consistent requires state outside the function: a hosted database (shared by all instances) and, for rate limits, a shared store. Sticky sessions would only hide the problem.
+**[Hard]** It means Turso is not configured. Under load Vercel runs **several instances** of the function, and without a shared database each has its own in-memory copy seeded at its own cold start. With Turso they share one database, so everyone sees the same data. Rate-limit counters are still per instance; sharing them would need a store such as Redis.
 
 ### Q: Why is a built-in fallback JWT secret acceptable in demo mode but refused in production?
-**[Intermediate]** A JWT secret protects against **forging** tokens for accounts you can't log into. In the public demo, every built-in account and its password are printed on the login page, so a forged token gives nothing a visitor couldn't get by clicking "sign in", and the damaging actions on those accounts are blocked anyway. A **stable** secret is also needed so a token issued by one serverless instance is accepted by another. Outside demo mode the same fallback would let anyone forge an admin token, so `env.js` refuses to start in production without a real 32+ character `JWT_SECRET`. Setting `JWT_SECRET` on Vercel is still recommended.
+**[Intermediate]** A JWT secret protects against **forging** tokens for accounts you can't log into. In the public demo, every built-in account and its password are printed on the login page, so a forged token gives nothing a visitor couldn't get by clicking "sign in", and the damaging actions on those accounts are blocked anyway. A **stable** secret is also needed so a token issued by one serverless instance is accepted by another. Outside demo mode, or when the data is permanent (Turso), the same fallback would let anyone forge an admin token, so `env.js` refuses to start in production without a real 32+ character `JWT_SECRET`.
 
 ### Q: Prove that earliest-deadline-first minimises the maximum lateness.
 **[Hard]** Exchange argument (Jackson's rule). One worker, all jobs available now, job *j* has length *pⱼ* and deadline *dⱼ*; lateness *Lⱼ = Cⱼ − dⱼ* (finish time minus deadline). Take any optimal order that is not EDF: then somewhere job *i* is directly before job *j* with *dⱼ < dᵢ*. Let *C* be the time the second of them finishes. Before the swap the max of the two latenesses is at least *C − dⱼ*. After swapping, *j* finishes earlier (its lateness falls) and *i* finishes at *C*, with lateness *C − dᵢ < C − dⱼ*. Every other job is unaffected. So the swap never increases the maximum lateness. Repeating it removes every inversion and ends in the EDF order, which is therefore optimal. That is why `simulateEdf` is a fair model of "the best this person could do".
@@ -292,15 +292,15 @@ The current layering makes each step local.
 **[Basic]** [taskController.js](../../backend/src/controllers/taskController.js) line 19: `if (!req.user.isAdmin) filters.employeeId = req.user.employeeId ?? -1;` — the server overrides any `employeeId` in the query string. (`-1` means an account without a profile sees nothing.)
 
 ### Q: Where is the code that decides who can see a single task?
-**[Basic]** `getTaskForUser` in [taskService.js](../../backend/src/services/taskService.js) lines 44–50: admins see all; employees only if `wasEverAssigned(taskId, employeeId)`; otherwise 403.
+**[Basic]** `getTaskForUser` in [taskService.js](../../backend/src/services/taskService.js) lines 45–51: admins see all; employees only if `wasEverAssigned(taskId, employeeId)`; otherwise 403.
 
 ### Q: Quick "where is it?" table — be ready to open these files.
 **[Basic]**
 
 | Topic | File : lines |
 | --- | --- |
-| Queue, transactions, save to disk | [db.js](../../backend/src/config/db.js) 124–174, 35–45 |
-| Migrations, partial unique index | [schema.js](../../backend/src/config/schema.js) 310–323, 213–214 |
+| Queue, transactions, save to disk | [db.js](../../backend/src/config/db.js) 73–122, [drivers/sqljs.js](../../backend/src/config/drivers/sqljs.js) 85–96 |
+| Migrations, partial unique index | [schema.js](../../backend/src/config/schema.js) 215–216, 379–403 |
 | Allocation weights and formula | [allocationScoring.js](../../backend/src/services/allocationScoring.js) 26–32, 60–177 |
 | EDF simulation, batch planner | [allocationScoring.js](../../backend/src/services/allocationScoring.js) 90–130, 214–305 |
 | Error handler, 404/405 | [errorHandler.js](../../backend/src/middleware/errorHandler.js), [notFoundHandler.js](../../backend/src/middleware/notFoundHandler.js) |
@@ -313,4 +313,4 @@ The current layering makes each step local.
 | Upload whitelist, random names | [upload.js](../../backend/src/middleware/upload.js) 47–65 |
 | Role-change rules | [adminController.js](../../backend/src/controllers/adminController.js) 18–23, 90–120 |
 | Kanban optimistic update | [TaskBoard.jsx](../../frontend/src/pages/tasks/TaskBoard.jsx) 27–42, 59–100 |
-| Route guards, code splitting | [App.jsx](../../frontend/src/App.jsx) 14–53 |
+| Route guards, code splitting | [App.jsx](../../frontend/src/App.jsx) 14–54 |

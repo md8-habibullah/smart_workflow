@@ -1,12 +1,19 @@
 import bcrypt from 'bcryptjs';
+import { seedPerformanceHistory } from './seedHistory.js';
+import { DEMO_PASSWORD, superAdminPassword } from './demoAccounts.js';
 
 /*
- * Demo data. Every account's password is "password123".
+ * Demo data (passwords: see demoAccounts.js).
  * Relative date offsets (e.g. '+5 days') are evaluated by SQLite at seed time
  * so the demo always has upcoming, overdue and completed work.
  */
 
-export const DEMO_PASSWORD = 'password123';
+/** Every table a data reset empties, children before parents. E-mail settings are configuration and stay. */
+export const CLEARED_TABLES = [
+  'task_reviews', 'attachments', 'comments', 'work_logs', 'task_history', 'task_assignments', 'task_skills', 'tasks',
+  'project_members', 'projects', 'employee_skills', 'skills', 'password_resets', 'email_outbox', 'notifications',
+  'employees', 'users', 'departments'
+];
 
 // [id, email, role, approval_status]
 const users = [
@@ -205,90 +212,84 @@ const notifications = [
   [2, 'New registration', 'Sarah Khan registered and is awaiting approval.', 'REGISTRATION']
 ];
 
-export const populateSeedData = (db) => {
-  const passwordHash = bcrypt.hashSync(DEMO_PASSWORD, 10);
-  const run = (sql, params) => {
-    const stmt = db.prepare(sql);
-    stmt.run(params);
-    stmt.free();
-  };
+/** Every demo row as [sql, params], so the whole seed can be applied in one transaction (one round trip remotely). */
+export const buildSeedStatements = () => {
+  const ownerHash = bcrypt.hashSync(superAdminPassword(), 10);
+  const demoHash = bcrypt.hashSync(DEMO_PASSWORD, 10);
+  const statements = [];
+  const run = (sql, params) => statements.push([sql, params]);
 
-  db.exec('BEGIN');
-  try {
-    for (const d of departments) {
-      run('INSERT OR IGNORE INTO departments (id, name, description) VALUES (?, ?, ?)', d);
-    }
-    for (const [id, email, role, status] of users) {
-      run(
-        `INSERT OR IGNORE INTO users (id, email, password_hash, role, approval_status, approved_at)
-         VALUES (?, ?, ?, ?, ?, CASE WHEN ? = 'APPROVED' THEN DATETIME('now') END)`,
-        [id, email, passwordHash, role, status, status]
-      );
-    }
-    for (const e of employees) {
-      run(
-        `INSERT OR IGNORE INTO employees
-           (id, user_id, employee_code, full_name, category, department_id, job_position, phone_number, daily_capacity_hours)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        e
-      );
-    }
-    for (const s of skills) {
-      run('INSERT OR IGNORE INTO skills (id, name, category, description) VALUES (?, ?, ?, ?)', s);
-    }
-    for (const es of employeeSkills) {
-      run('INSERT OR IGNORE INTO employee_skills (employee_id, skill_id, proficiency_level) VALUES (?, ?, ?)', es);
-    }
-    for (const [id, name, desc, dept, start, end, membership, by] of projects) {
-      run(
-        `INSERT OR IGNORE INTO projects
-           (id, name, description, department_id, start_date, end_date, requires_membership, created_by)
-         VALUES (?, ?, ?, ?, DATE('now', ?), DATE('now', ?), ?, ?)`,
-        [id, name, desc, dept, start, end, membership, by]
-      );
-    }
-    for (const pm of projectMembers) {
-      run('INSERT OR IGNORE INTO project_members (project_id, employee_id) VALUES (?, ?)', pm);
-    }
-    for (const [id, title, desc, project, priority, hours, deadline, status, by, created, completed = null] of tasks) {
-      run(
-        `INSERT OR IGNORE INTO tasks
-           (id, title, description, project_id, priority, estimated_hours, deadline, status, created_by,
-            created_at, updated_at, completed_at)
-         VALUES (?, ?, ?, ?, ?, ?, DATETIME('now', ?, 'start of day', '+17 hours'), ?, ?,
-                 DATETIME('now', ?), DATETIME('now'), CASE WHEN ? IS NOT NULL THEN DATETIME('now', ?) END)`,
-        [id, title, desc, project, priority, hours, deadline, status, by, created, completed, completed]
-      );
-    }
-    for (const ts of taskSkills) {
-      run('INSERT OR IGNORE INTO task_skills (task_id, skill_id, min_proficiency_level) VALUES (?, ?, ?)', ts);
-    }
-    for (const [id, task, emp, by, at] of assignments) {
-      run(
-        `INSERT OR IGNORE INTO task_assignments (id, task_id, employee_id, assigned_by, assigned_at, is_current)
-         VALUES (?, ?, ?, ?, DATETIME('now', ?), 1)`,
-        [id, task, emp, by, at]
-      );
-    }
-    for (const [task, emp, date, hours, desc] of workLogs) {
-      run(
-        `INSERT INTO work_logs (task_id, employee_id, work_date, hours_worked, description)
-         VALUES (?, ?, DATE('now', ?), ?, ?)`,
-        [task, emp, date, hours, desc]
-      );
-    }
-    for (const c of comments) {
-      run('INSERT INTO comments (task_id, user_id, content) VALUES (?, ?, ?)', c);
-    }
-    for (const h of history) {
-      run("INSERT INTO task_history (task_id, actor_id, action, details, created_at) VALUES (?, ?, ?, ?, DATETIME('now', ?))", h);
-    }
-    for (const n of notifications) {
-      run('INSERT INTO notifications (user_id, title, message, type) VALUES (?, ?, ?, ?)', n);
-    }
-    db.exec('COMMIT');
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
+  for (const d of departments) {
+    run('INSERT OR IGNORE INTO departments (id, name, description) VALUES (?, ?, ?)', d);
   }
+  for (const [id, email, role, status] of users) {
+    run(
+      `INSERT OR IGNORE INTO users (id, email, password_hash, role, approval_status, approved_at)
+       VALUES (?, ?, ?, ?, ?, CASE WHEN ? = 'APPROVED' THEN DATETIME('now') END)`,
+      [id, email, role === 'SUPER_ADMIN' ? ownerHash : demoHash, role, status, status]
+    );
+  }
+  for (const e of employees) {
+    run(
+      `INSERT OR IGNORE INTO employees
+         (id, user_id, employee_code, full_name, category, department_id, job_position, phone_number, daily_capacity_hours)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      e
+    );
+  }
+  for (const s of skills) {
+    run('INSERT OR IGNORE INTO skills (id, name, category, description) VALUES (?, ?, ?, ?)', s);
+  }
+  for (const es of employeeSkills) {
+    run('INSERT OR IGNORE INTO employee_skills (employee_id, skill_id, proficiency_level) VALUES (?, ?, ?)', es);
+  }
+  for (const [id, name, desc, dept, start, end, membership, by] of projects) {
+    run(
+      `INSERT OR IGNORE INTO projects
+         (id, name, description, department_id, start_date, end_date, requires_membership, created_by)
+       VALUES (?, ?, ?, ?, DATE('now', ?), DATE('now', ?), ?, ?)`,
+      [id, name, desc, dept, start, end, membership, by]
+    );
+  }
+  for (const pm of projectMembers) {
+    run('INSERT OR IGNORE INTO project_members (project_id, employee_id) VALUES (?, ?)', pm);
+  }
+  for (const [id, title, desc, project, priority, hours, deadline, status, by, created, completed = null] of tasks) {
+    run(
+      `INSERT OR IGNORE INTO tasks
+         (id, title, description, project_id, priority, estimated_hours, deadline, status, created_by,
+          created_at, updated_at, completed_at)
+       VALUES (?, ?, ?, ?, ?, ?, DATETIME('now', ?, 'start of day', '+17 hours'), ?, ?,
+               DATETIME('now', ?), DATETIME('now'), CASE WHEN ? IS NOT NULL THEN DATETIME('now', ?) END)`,
+      [id, title, desc, project, priority, hours, deadline, status, by, created, completed, completed]
+    );
+  }
+  for (const ts of taskSkills) {
+    run('INSERT OR IGNORE INTO task_skills (task_id, skill_id, min_proficiency_level) VALUES (?, ?, ?)', ts);
+  }
+  for (const [id, task, emp, by, at] of assignments) {
+    run(
+      `INSERT OR IGNORE INTO task_assignments (id, task_id, employee_id, assigned_by, assigned_at, is_current)
+       VALUES (?, ?, ?, ?, DATETIME('now', ?), 1)`,
+      [id, task, emp, by, at]
+    );
+  }
+  for (const [task, emp, date, hours, desc] of workLogs) {
+    run(
+      `INSERT INTO work_logs (task_id, employee_id, work_date, hours_worked, description)
+       VALUES (?, ?, DATE('now', ?), ?, ?)`,
+      [task, emp, date, hours, desc]
+    );
+  }
+  for (const c of comments) {
+    run('INSERT INTO comments (task_id, user_id, content) VALUES (?, ?, ?)', c);
+  }
+  for (const h of history) {
+    run("INSERT INTO task_history (task_id, actor_id, action, details, created_at) VALUES (?, ?, ?, ?, DATETIME('now', ?))", h);
+  }
+  for (const n of notifications) {
+    run('INSERT INTO notifications (user_id, title, message, type) VALUES (?, ?, ?, ?)', n);
+  }
+  seedPerformanceHistory(run);
+  return statements;
 };

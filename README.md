@@ -11,13 +11,13 @@
 [![Express](https://img.shields.io/badge/Express-4-000000?logo=express&logoColor=white)](https://expressjs.com/)
 [![SQLite](https://img.shields.io/badge/SQLite-sql.js%20%28WASM%29-003B57?logo=sqlite&logoColor=white)](https://sql.js.org/)
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind%20CSS-4-06B6D4?logo=tailwindcss&logoColor=white)](https://tailwindcss.com/)
-[![Tests](https://img.shields.io/badge/tests-161%20passing-brightgreen?logo=jest&logoColor=white)](#testing)
+[![Tests](https://img.shields.io/badge/tests-185%20passing-brightgreen?logo=jest&logoColor=white)](#testing)
 [![Live demo](https://img.shields.io/badge/live%20demo-allocate.habibullah.dev-039855?logo=vercel&logoColor=white)](https://allocate.habibullah.dev)
 [![License](https://img.shields.io/badge/license-ISC-blue)](#license)
 
-A university full-stack project: an Express REST API on an embedded SQLite database, a React single-page app, and 161 integration tests. One repository, one `npm install`, one `.env`, deployable as a single Vercel project.
+A university full-stack project: an Express REST API on an embedded SQLite database, a React single-page app, and 185 automated tests. One repository, one `npm install`, one `.env`, deployable as a single Vercel project.
 
-**[▶ Try the live demo at allocate.habibullah.dev](https://allocate.habibullah.dev)** (sign in with any demo account, password `password123`)
+**[▶ Try the live demo at allocate.habibullah.dev](https://allocate.habibullah.dev)** (sign in with any demo account, password `password@123`)
 
 <img src="frontend/public/screenshots/dashboard.jpg" alt="Admin dashboard with KPIs, needs-attention list and 14-day trend" width="100%">
 
@@ -163,6 +163,11 @@ A university full-stack project: an Express REST API on an embedded SQLite datab
 - Reports on workload, overdue tasks, department utilisation, project progress and on-time performance.
 - **CSV export** on the tasks and reports pages.
 
+### 📈 Employee performance
+
+- A 0–100 score from delivery, quality, output, estimate accuracy and consistency, with the reasons behind a weak result ([how it works](docs/ai/PERFORMANCE.md)).
+- Team ranking, performance against workload, 12-week trend and manager star ratings. Employees see only their own.
+
 ### ⚡ Usability
 - **Command palette** (`Ctrl + K`) to jump to any task, project, employee or page.
 - **Resizable, collapsible sidebar** that the browser remembers (`Ctrl + B`).
@@ -178,7 +183,7 @@ A university full-stack project: an Express REST API on an embedded SQLite datab
 - **Versioned database migrations** (currently **v6**). The database file is **backed up automatically** before every upgrade.
 - `npm run db:status`, `db:migrate` and `db:reset`.
 - Optional **pagination** (`limit`/`offset`, total in `X-Total-Count`) on every large list, backward compatible.
-- 161 Jest + supertest integration tests in 12 files, each test file using an in-memory database.
+- 185 Jest + supertest tests in 15 files, each test file using an in-memory database.
 
 ---
 
@@ -218,22 +223,24 @@ Then open **http://localhost:5000**. For a real deployment, set `NODE_ENV=produc
 The repository deploys as **one Vercel project with two [services](https://vercel.com/docs/services)** declared in `vercel.json`: `frontend` (the Vite build, served from the CDN, with an `index.html` fallback for client-side routes) and `backend` (the Express app in `backend/src/app.js`, run as a serverless function). Requests to `/api/*` go to `backend`; everything else goes to `frontend`. Both share one domain, so there is no CORS setup.
 
 1. Push the repository to GitHub and import it in Vercel (**Add New → Project**). Keep the repo root as the root directory and the framework preset "Other".
-2. Optional: add a `JWT_SECRET` environment variable.
-3. Deploy, open the URL and sign in with any demo account (`password123`).
+2. To keep data permanently, add `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` and `JWT_SECRET` as environment variables ([guide](docs/ai/DEPLOYMENT.md#persistent-database-turso)).
+3. Deploy, open the URL and sign in with any demo account (`password@123`).
 
 On Vercel the app runs as a **public demo** (`DEMO_MODE`, on by default there):
 
-- The database is **always in memory** and is seeded on every cold start, so visitors can try everything, but **data is temporary** and parallel instances don't share changes.
-- E-mail is LOG-only (SMTP is refused), the built-in `@allocate.habibullah.dev` accounts can't have their password, role, status or profile changed, and uploads are off unless `DEMO_ALLOW_UPLOADS=true`.
+- With Turso configured, **data is permanent** and shared by all instances. Without it, the database is in memory and seeded on every cold start, so **data is temporary**.
+- E-mail is LOG-only (SMTP is refused), the built-in `@allocate.habibullah.dev` accounts can't have their role, status or profile changed or their password reset by someone else (signed-in users can change their own), and uploads are off unless `DEMO_ALLOW_UPLOADS=true`.
 - A small "Public demo" notice is shown in the app and on the login page.
 
-For a permanent deployment, use single-server mode on a host with a persistent disk. Details: [docs/ai/DEPLOYMENT.md](docs/ai/DEPLOYMENT.md).
+Uploaded files are not stored in the database; for permanent uploads use single-server mode on a host with a persistent disk. Details: [docs/ai/DEPLOYMENT.md](docs/ai/DEPLOYMENT.md).
 
 ---
 
 ## Demo accounts
 
-Every seeded account uses the password **`password123`**. The login page also has one-click buttons for the first five accounts below.
+Demo accounts use the password **`password@123`** and have one-click buttons on the login page. The **super admin** is not part of the public demo: it has its own password (`SUPER_ADMIN_PASSWORD`, default in `backend/src/config/demoAccounts.js`).
+
+If visitors have made a mess, the super admin can restore everything from **System → Demo data**: all data is replaced with fresh demo data dated from today.
 
 | Role | Name | Email | Notes |
 | --- | --- | --- | --- |
@@ -443,7 +450,7 @@ sequenceDiagram
 
 ## Database
 
-SQLite runs in-process through **sql.js** (SQLite compiled to WebAssembly). Data is stored in `backend/data/smart_workflow.db` (on Vercel the database is always in memory and reseeded on each cold start).
+SQLite runs in-process through **sql.js** (SQLite compiled to WebAssembly). Data is stored in `backend/data/smart_workflow.db`. Set `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` to store it in a hosted Turso (libSQL) database instead; without them, Vercel keeps it in memory and reseeds on each cold start.
 
 ```mermaid
 erDiagram
@@ -607,7 +614,7 @@ erDiagram
 
 ### Migrations
 
-The schema version is stored in `PRAGMA user_version`. Each migration runs once, in order, inside its own transaction. Before upgrading an existing file, the server copies it to `backend/data/backups/`.
+The schema version is stored in `PRAGMA user_version` (on Turso, in the `_schema_version` table). Each migration runs once, in order, inside its own transaction. Before upgrading an existing file, the server copies it to `backend/data/backups/`.
 
 | Version | Adds |
 | --- | --- |
@@ -623,7 +630,7 @@ The schema version is stored in `PRAGMA user_version`. Each migration runs once,
 | *(automatic on start)* | Creates the database if it is missing, applies pending migrations (after a backup), and seeds demo data if there are no users |
 | `npm run db:status` | Read-only: shows the file's schema version and any pending migrations |
 | `npm run db:migrate` | Backs up the file, applies pending migrations, and prints row counts per table |
-| `npm run db:reset` | **Wipes** the database and reseeds the demo data |
+| `npm run db:reset` | **Wipes** the database and reseeds the demo data (Turso needs `-- --yes-erase-remote`) |
 
 > Only one server process should use a database file at a time. A running server keeps the database in memory and overwrites manual edits to the file.
 
@@ -673,7 +680,7 @@ smart_workflow/
 │   │   ├── repositories/    # all SQL, incl. emailRepository
 │   │   ├── validators/      # Zod schemas
 │   │   └── utils/           # errors, dates, pagination, demo guards, emailTemplates, secretBox (AES-GCM, SHA-256)
-│   └── tests/               # 12 Jest + supertest suites, helpers, setupEnv
+│   └── tests/               # 15 Jest + supertest suites, helpers, setupEnv
 ├── frontend/
 │   ├── public/screenshots/  # images used in this README
 │   ├── vite.config.js       # dev server :5173, /api proxy to :5000, envDir '..' (root .env, VITE_* only)
@@ -722,7 +729,8 @@ There is **one** config file for the whole repository: the root `.env` (copy [`.
 | --- | --- | --- |
 | `PORT` | `5000` | API port |
 | `NODE_ENV` | `development` | Set by the host or shell, **never in `.env`** (Vite would bundle React's development build). `production` requires a strong `JWT_SECRET` and enables strict CORS. Tests set `test`. |
-| `DB_FILE` | `smart_workflow.db` | File name in `backend/data/`, or `:memory:` for a throw-away database. Ignored on Vercel (always in memory). |
+| `DB_FILE` | `smart_workflow.db` | File name in `backend/data/`, or `:memory:` for a throw-away database. Ignored when Turso is set, and on Vercel. |
+| `TURSO_DATABASE_URL` / `TURSO_AUTH_TOKEN` | none | Hosted persistent database ([guide](docs/ai/DEPLOYMENT.md#persistent-database-turso)). |
 | `JWT_SECRET` | dev fallback | Token signing key. **Required (32+ characters) in production.** |
 | `JWT_EXPIRES_IN` | `24h` | Token lifetime |
 | `BCRYPT_ROUNDS` | `10` | Password hashing cost |
@@ -748,7 +756,7 @@ npm test          # backend tests
 npm run check     # tests + frontend lint + production build
 ```
 
-- **161 integration tests** in 12 suites, written with **Jest + supertest**. They send real HTTP requests to the Express app.
+- **185 tests** in 15 suites, written with **Jest + supertest**. They send real HTTP requests to the Express app.
 - Each test file gets a fresh **in-memory** database seeded with the demo data, and a temporary upload folder. Your real `.db` file is never touched.
 - The rate limiters and the mail worker are turned off under test, so results are deterministic.
 
@@ -812,7 +820,7 @@ Frontend checks: `npm run lint` (oxlint) and `npm run build`. The frontend has n
 | UI says "Cannot reach the server" | Start the backend. `npm run dev` at the root starts both halves. |
 | `Port 5000 is already in use` | Stop the other process, or set another `PORT` (e.g. 5001) in the root `.env`; the Vite proxy follows it. |
 | Production build shows React development warnings | `NODE_ENV` was put in `.env`. Remove it; let the host or shell set it. |
-| On Vercel, my changes disappeared | Expected in demo mode: the database is in memory and reseeded on each cold start. |
+| On Vercel, my changes disappeared | Turso is not configured, so the database is in memory and reseeded on each cold start. See the [guide](docs/ai/DEPLOYMENT.md#persistent-database-turso). |
 | "Public demo: … is disabled" (403) | Demo mode protects the built-in accounts and blocks SMTP and uploads. Register your own account, or set `DEMO_MODE=false` on a host with a persistent disk. |
 | Demo login fails on an old database | Restart once (migration 2 repairs legacy passwords), or run `npm run db:reset`. |
 | "Too many attempts" on login | Auth rate limit (50 per 15 min). Wait, or restart the server. |
@@ -829,18 +837,18 @@ Frontend checks: `npm run lint` (oxlint) and `npm run build`. The frontend has n
 
 **Known limitations**
 
-- sql.js holds the whole database in memory and runs one write at a time. That suits a single-server demo, not heavy concurrent load.
+- The default sql.js database is held in memory and runs one write at a time. That suits a single-server demo, not heavy concurrent load.
 - Only one server process should use a database file at a time.
 - The JWT is kept in `localStorage`. There are no refresh tokens: a session lasts `JWT_EXPIRES_IN`.
 - Notifications are not pushed in real time. The UI polls for them every 30 s.
 - Uploads are stored on the server's local disk.
-- The Vercel deployment is a demo: its in-memory data is temporary and not shared between instances.
+- Without Turso, the Vercel deployment keeps data only temporarily. With it, uploaded files are still not permanent on Vercel.
 - The allocation model ignores holidays and leave, and the batch planner is a strong heuristic, not a proven optimum.
 - There are no automated frontend tests.
 
 **Possible next steps**
 
-- Move to a server database (PostgreSQL, MySQL or Turso/libSQL) behind the existing repository layer, which would also make the Vercel deployment persistent.
+- Store uploaded files in object storage, so they survive on serverless hosts too.
 - Real-time updates with WebSockets or server-sent events.
 - Calendar-aware availability (leave and holidays) in the allocation engine.
 - Frontend component and end-to-end tests.

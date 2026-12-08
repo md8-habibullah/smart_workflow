@@ -19,7 +19,7 @@ Optional: copy `.env.example` to `.env`. Every key has a development default, so
 npm run dev            # API on http://localhost:5000 + React on http://localhost:5173
 ```
 
-Open http://localhost:5173 and sign in as `admin@allocate.habibullah.dev` / `password123` (or use the demo buttons on the login page).
+Open http://localhost:5173 and sign in as `admin@allocate.habibullah.dev` / `password@123` (or use the demo buttons on the login page).
 
 Run the halves separately if you prefer: `npm run dev -w backend` and `npm run dev -w frontend`.
 
@@ -34,22 +34,23 @@ For real deployments: set `NODE_ENV=production` in the host's environment or the
 
 ## Vercel
 
-Import the repository in Vercel with the repo root as the root directory; `vercel.json` sets everything else. It runs as a **public demo**: the database is always in memory and reseeded on every cold start, e-mail is LOG-only, built-in accounts are protected and uploads are off. Full guide: [DEPLOYMENT.md](DEPLOYMENT.md).
+Import the repository in Vercel with the repo root as the root directory; `vercel.json` sets everything else. It runs as a **public demo**: data is stored in Turso when `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` and `JWT_SECRET` are set (otherwise in memory, reseeded on every cold start), e-mail is LOG-only, built-in accounts are protected and uploads are off. Full guide: [DEPLOYMENT.md](DEPLOYMENT.md).
 
 ## Database
 
 | Command | Effect |
 | --- | --- |
-| *(automatic)* | Creates `backend/data/smart_workflow.db`, runs migrations (schema v6), seeds demo data if empty |
+| *(automatic)* | Creates the database (`backend/data/smart_workflow.db`, or Turso), runs migrations (schema v8), seeds demo data if empty |
 | `npm run db:status` | Read-only check: schema version, pending migrations |
-| `npm run db:migrate` | Back up the file, apply pending migrations, print table counts |
-| `npm run db:reset` | **Wipes** the database and reseeds demo data |
+| `npm run db:migrate` | Apply pending migrations (a file is backed up first), print table counts |
+| `npm run db:reset` | **Wipes** the database and reseeds demo data. For Turso: `npm run db:reset -- --yes-erase-remote` |
+| App → **System → Demo data** | The super admin resets all data from the browser (also on the live site); e-mail settings are kept |
 | `DB_FILE=:memory:` in `.env` | Throw-away database for demos |
 
 ## Tests & quality
 
 ```bash
-npm test               # backend: 161 Jest + supertest integration tests in 13 files (in-memory DB, temp upload folder)
+npm test               # backend: 185 Jest + supertest tests in 15 files (in-memory DB, temp upload folder)
 npm run lint           # frontend: oxlint
 npm run build          # frontend production build (catches import/JSX errors)
 npm run check          # all three: run before pushing
@@ -63,7 +64,9 @@ The template is [`.env.example`](../../.env.example). Variables already set in t
 | --- | --- | --- |
 | `PORT` | 5000 | API port |
 | `NODE_ENV` | development | Set by the host/shell, not in `.env`. `production` enforces a strong JWT secret (except demo mode) and strict CORS |
-| `DB_FILE` | smart_workflow.db | File in `backend/data/`, or `:memory:`. Ignored on Vercel (always `:memory:`) |
+| `DB_FILE` | smart_workflow.db | File in `backend/data/`, or `:memory:`. Ignored when Turso is set, and on Vercel |
+| `TURSO_DATABASE_URL` | none | `libsql://…` of a hosted database; takes priority over `DB_FILE`. Remove it to work on the local file |
+| `TURSO_AUTH_TOKEN` | none | Read-write token for that database. Keep it only in `.env` and the host's settings |
 | `JWT_SECRET` | dev fallback | Signing key, **change in production** |
 | `JWT_EXPIRES_IN` | 24h | Token lifetime |
 | `BCRYPT_ROUNDS` | 10 | Password hashing cost |
@@ -94,6 +97,8 @@ The template is [`.env.example`](../../.env.example). Variables already set in t
 | "File type not allowed" | Only images, PDF, text/CSV/JSON, ZIP and Office files are accepted |
 | E-mails not arriving | Settings → E-mail settings: check *Send e-mails* is on, use **Send test e-mail** to see the SMTP error, check the Outbox (Failed tab → Retry). Gmail needs an *App password*. Use the LOG transport for demos without SMTP |
 | "Public demo: … is disabled" (403) | Demo mode is on (default on Vercel): built-in accounts are protected, SMTP and uploads are refused. Register your own account, set `DEMO_ALLOW_UPLOADS=true`, or run with `DEMO_MODE=false` on a host with a persistent disk |
-| Data vanished on Vercel | Expected: the demo database lives in memory and is reseeded on each cold start; parallel instances don't share changes |
+| Data vanished on Vercel | Turso is not configured: the demo database lives in memory and is reseeded on each cold start. Add the three variables ([DEPLOYMENT.md](DEPLOYMENT.md#persistent-database-turso)) |
+| "TURSO_AUTH_TOKEN is missing" or HTTP 401 at start | Add a valid token for that database, or remove `TURSO_DATABASE_URL` to use the local file |
+| Startup fails with "JWT_SECRET must be set" | Production with Turso needs a `JWT_SECRET` of 32+ characters |
 | 500 error with a `reference` | Search the server log for `[Unhandled Error <reference>]` |
 | Need to undo a migration | Stop the server, copy the newest file from `backend/data/backups/` over `smart_workflow.db` |

@@ -116,3 +116,6 @@ export const generateNextEmployeeCode = async (ex = defaultExecutor) => {
   );
   return `EMP${String(Number(row.max_num) + 1).padStart(3, '0')}`;
 };
+
+export const listByIds = (ids, ex = defaultExecutor) =>
+  ex.query(`SELECT id, user_id, employee_code, full_name FROM employees WHERE id IN (${ids.map(() => '?').join(', ')})`, ids);

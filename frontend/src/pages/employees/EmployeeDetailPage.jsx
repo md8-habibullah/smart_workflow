@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useParams } from 'react-router'
+import { useParams, useSearchParams } from 'react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
 import { Briefcase, Building2, Clock, KeyRound, ListTodo, Mail, Pencil, Phone, Power, Award, Timer } from 'lucide-react'
@@ -21,11 +21,14 @@ import {
   ProgressBar,
   QueryView,
   Select,
+  Tabs,
   useConfirm,
 } from '../../components/ui'
 import { ApprovalBadge, RoleBadge } from '../../components/badges'
 import TaskCard from '../../components/TaskCard'
 import SkillsEditor from '../../components/SkillsEditor'
+import EmployeePerformancePanel from '../../components/performance/EmployeePerformancePanel'
+import { PERIODS, periodFrom } from '../../components/performance/shared'
 import RoleSelect from '../admin/RoleSelect'
 import ResetPasswordModal from '../admin/ResetPasswordModal'
 
@@ -42,9 +45,14 @@ function EmployeeDetail({ employee }) {
   const [confirm, confirmDialog] = useConfirm()
   const [showAll, setShowAll] = useState(false)
   const [resetting, setResetting] = useState(false)
+  const [params, setParams] = useSearchParams()
 
   const active = employee.is_active && employee.user_active
   const isSelf = user?.id === employee.user_id
+  // Performance is tracked for active, approved employee accounts only.
+  const tracked = Boolean(active) && employee.role === 'EMPLOYEE' && employee.approval_status === 'APPROVED'
+  const tab = tracked && params.get('tab') === 'performance' ? 'performance' : 'overview'
+  const days = periodFrom(params)
   const canManageAccount = !isSelf && (employee.role !== 'SUPER_ADMIN' || isSuperAdmin)
   const openTasks = employee.tasks.filter((t) => !['COMPLETED', 'CANCELLED'].includes(t.status))
   const closedTasks = employee.tasks.filter((t) => ['COMPLETED', 'CANCELLED'].includes(t.status))
@@ -78,7 +86,20 @@ function EmployeeDetail({ employee }) {
       {confirmDialog}
       <PageHeader back={{ to: '/app/employees', label: 'All employees' }} title={employee.full_name} />
 
-      <div className="grid gap-6 lg:grid-cols-3">
+      {tracked && (
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+          <Tabs
+            tabs={[{ value: 'overview', label: 'Overview' }, { value: 'performance', label: 'Performance' }]}
+            value={tab}
+            onChange={(value) => setParams({ tab: value }, { replace: true })}
+          />
+          {tab === 'performance' && <Tabs tabs={PERIODS} value={days} onChange={(value) => setParams({ tab, days: value }, { replace: true })} />}
+        </div>
+      )}
+
+      {tab === 'performance' && <EmployeePerformancePanel employeeId={employee.id} days={Number(days)} />}
+
+      <div className={tab === 'performance' ? 'hidden' : 'grid gap-6 lg:grid-cols-3'}>
         <div className="space-y-6">
           <Card>
             <div className="flex flex-col items-center text-center">

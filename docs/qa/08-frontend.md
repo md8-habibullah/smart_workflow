@@ -16,7 +16,7 @@ Related reading: [FRONTEND.md](../ai/FRONTEND.md).
 Styling uses Tailwind CSS v4 with a green brand palette defined once in `index.css`.
 
 ### Q: How does routing and route protection work?
-**[Basic]** [App.jsx](../../frontend/src/App.jsx) lines 37–64 define guards:
+**[Basic]** [App.jsx](../../frontend/src/App.jsx) lines 39–66 define guards:
 - `RequireAuth`: while the stored token is being checked shows a loader; if not logged in, redirects to `/login` and remembers the page and query string (`state.from`).
 - `RequireAdmin` / `RequireSuperAdmin`: render a **403 page** ([ForbiddenPage.jsx](../../frontend/src/pages/ForbiddenPage.jsx), with a "Back to dashboard" button) if the role is not enough, instead of silently redirecting, so the user understands why.
 - `GuestOnly`: logged-in users visiting `/login` or `/register` go to `/app` (or back to `from`).
@@ -107,7 +107,7 @@ We chose localStorage for simplicity and reduce the XSS risk (React escaping, no
 **[Basic]** `fetch` cannot report **upload progress**. `XMLHttpRequest` has `xhr.upload.onprogress`, which drives the progress bar ([api.js](../../frontend/src/lib/api.js) `upload` function).
 
 ### Q: What is code splitting and how do you use it?
-**[Intermediate]** All authenticated pages are loaded with `lazyWithReload(() => import(...))`, a wrapper around `React.lazy` ([App.jsx](../../frontend/src/App.jsx) lines 21–35) inside a `Suspense` fallback. Vite builds each page as a separate chunk. The landing and login pages load fast, and heavy libraries like Recharts are downloaded only when a chart page (dashboard/reports) is opened.
+**[Intermediate]** All authenticated pages are loaded with `lazyWithReload(() => import(...))`, a wrapper around `React.lazy` ([App.jsx](../../frontend/src/App.jsx) lines 21–36) inside a `Suspense` fallback. Vite builds each page as a separate chunk. The landing and login pages load fast, and heavy libraries like Recharts are downloaded only when a chart page (dashboard/reports) is opened.
 
 ### Q: What happens to an open tab when you deploy a new version?
 **[Hard]** Chunk file names contain a content hash. After a new deployment the old chunks are gone, so a tab still running the old build fails with "Failed to fetch dynamically imported module" the next time it opens a lazy page. [chunkReload.js](../../frontend/src/lib/chunkReload.js) recognises that error (in `lazyWithReload` and in Vite's `vite:preloadError` event in `main.jsx`) and **reloads the page once**, which loads the new build. A timestamp in `sessionStorage` blocks a second reload within 30 s, so a chunk that is genuinely broken shows the error screen instead of looping forever. If storage is unavailable it doesn't auto-reload at all.

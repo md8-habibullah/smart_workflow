@@ -61,8 +61,11 @@ src/
 | `/app/departments`, `/app/skills` | admin | CRUD |
 | `/app/approvals` | admin | Pending registrations; all users; create user |
 | `/app/reports` | admin | Five reports with charts and CSV export |
+| `/app/performance` | signed-in | Admin: team scores, reasons, workload matrix, ranking, CSV. Employee: own score only |
 | `/app/notifications`, `/app/profile` | signed-in | Inbox; personal details, skills, password |
 | `/app/settings/email` | super admin | Global e-mail configuration, test message, outbox with preview/retry |
+| `/app/settings/data` | super admin | Reset all demo data (password confirmation) |
+| `/app/profile#password` | signed in | "Change password" in the user menu: opens the profile with the current-password field focused |
 | any other `/app/*` or path | everyone | Not found page (inside the app layout under `/app`) |
 
 Admin-only routes render `ForbiddenPage` (a 403 page with a way back) for employees; the e-mail settings route does the same for non-super admins. The API enforces the same rules independently.

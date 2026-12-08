@@ -1,11 +1,11 @@
 # 11 · Live Demo Script
 
 A tested order of steps for a 12–15 minute live demo, with what to click and what to say.
-All demo accounts use the password **`password123`**.
+Demo accounts use the password **`password@123`**. The **super admin** has its own password (the one you chose; see `backend/src/config/demoAccounts.js`) and has no quick-login button.
 
 | Account | Role | Use it for |
 | --- | --- | --- |
-| `superadmin@allocate.habibullah.dev` | Super Admin | e-mail settings, outbox, role changes |
+| `superadmin@allocate.habibullah.dev` | Super Admin | e-mail settings, outbox, role changes, demo data reset |
 | `admin@allocate.habibullah.dev` | Admin | allocation, Kanban approval, approvals |
 | `john.doe@allocate.habibullah.dev` | Employee (backend dev) | employee view, work log, upload, submit |
 | `jane.smith@allocate.habibullah.dev` | Employee (designer) | forgot-password flow |
@@ -21,19 +21,20 @@ All demo accounts use the password **`password123`**.
    npm run db:reset
    ```
    (It rewrites `backend/data/smart_workflow.db` with fresh demo data. Never run it while the server is running — the running server would overwrite the file again.)
+   **If `.env` has `TURSO_DATABASE_URL`**, the app uses Turso: run `npm run db:reset -- --yes-erase-remote` instead. It erases the hosted data, including what the live site shows. No internet at the venue? Comment out the two `TURSO_` lines to demo on the local file.
 2. Start everything:
    ```bash
    npm run dev
    ```
    Wait for "Listening on: http://0.0.0.0:5000" and the Vite URL `http://localhost:5173`.
-3. Open http://localhost:5173 in both windows. Check `http://localhost:5000/api/health` shows `"status":"UP"` and `"schemaVersion":6`.
-4. Optional: run `npm test` once in another terminal to show "161 passed" (it uses an in-memory DB, so it does not touch the demo data).
+3. Open http://localhost:5173 in both windows. Check `http://localhost:5000/api/health` shows `"status":"UP"` and `"schemaVersion":8`.
+4. Optional: run `npm test` once in another terminal to show "185 passed" (it uses an in-memory DB, so it does not touch the demo data).
 
 ---
 
 ## 1. Landing page and login (1 min) — normal window
 
-- Show the landing page, then **Sign in**. Use the **demo account** quick-login buttons, or type `admin@allocate.habibullah.dev` / `password123`.
+- Show the landing page, then **Sign in**. Use the **demo account** quick-login buttons, or type `admin@allocate.habibullah.dev` / `password@123`.
 - **Say:** "Passwords are hashed with bcrypt. The server returns a JWT that the browser sends on every request, and on every request the server re-checks the account in the database, so a deactivated user is blocked immediately."
 
 ## 2. Admin dashboard (1 min)
@@ -74,9 +75,16 @@ All demo accounts use the password **`password123`**.
 3. Open the task → **History** tab: CREATED, ASSIGNED/AUTO_ASSIGNED, WORK_LOGGED, ATTACHMENT_ADDED, STATUS_CHANGED.
    **Say:** "Every action writes an audit row in the same transaction."
 
+## 5b. Employee performance (2 min) — admin window
+1. Open **Performance**: team score, who needs attention with reasons, performance against workload, ranking.
+2. Open **Alex Jones**: score breakdown against the team average, 12-week trend, late tasks and manager reviews.
+3. Approve a task from its task page and give it a star rating.
+4. In John's window open **My performance**: he sees only his own score.
+*Load the history first with `npm run db:reset` if your database is older than this feature. Keep the period at 90 days.*
+
 ## 6. E-mail settings with the LOG transport (2 min) — log in as super admin
 
-1. Log out (normal window) and log in as **`superadmin@allocate.habibullah.dev`**. A new menu section **System → E-mail settings** appears.
+1. Log out (normal window) and type **`superadmin@allocate.habibullah.dev`** with the super admin password. A menu section **System** appears with **E-mail settings** and **Demo data**.
 2. Turn **E-mail on**, keep transport **"Log only"**, **Save settings**.
    **Say:** "Settings are stored in the database so the super admin can change them at runtime. A real SMTP password would be encrypted with AES-256-GCM and is never returned by the API. The LOG transport sends nothing outside the machine — safe for a demo."
 3. **Send test e-mail** to any address → toast "Test message logged … (LOG transport, nothing was sent)".
@@ -102,10 +110,16 @@ All demo accounts use the password **`password123`**.
 
 ## 9. Optional: the public Vercel demo (1 min)
 
-1. Open the Vercel URL on a phone or a second laptop. A small **"Public demo"** notice explains that data is temporary.
+1. Open the Vercel URL on a phone or a second laptop. A small **"Public demo"** notice explains that the data is shared (with Turso) or temporary (without).
 2. Sign in with a demo button and show that allocation and the board work the same.
 3. Optional: as `superadmin@allocate.habibullah.dev`, try to change John's role → 403 "Public demo: changing the role is disabled for the built-in demo accounts…".
-4. **Say:** "The same repository deploys as one Vercel project: the CDN serves the React build and one serverless function runs the same Express app. Serverless disks are read-only, so the demo runs with an in-memory database seeded on every cold start. Visitors can try everything, nothing is permanent, built-in accounts can't be locked, and e-mail is log-only. For a real deployment we use single-server mode on a disk, or a hosted database."
+4. **Say:** "The same repository deploys as one Vercel project: the CDN serves the React build and one serverless function runs the same Express app. Serverless disks are read-only, so the data lives in Turso, a hosted SQLite database, and every instance shares it. Built-in accounts can't be locked and e-mail is log-only."
+
+## 9b. Optional: undo a mess (1 min) — super admin
+
+1. As admin, add a department or delete a pending task, as a careless user might.
+2. As super admin open **System → Demo data → Reset data…**, enter the password and confirm.
+3. **Say:** "Because anyone can try the demo, the super admin can restore it at any time. It is one transaction: all old rows are removed and fresh demo data is inserted with dates counted from today, other sessions are signed out, and only a super admin with the password can do it."
 
 ## 10. Closing line (15 s)
 
@@ -120,7 +134,7 @@ All demo accounts use the password **`password123`**.
 | Page says "Cannot reach the server" | The backend is not running. Run `npm run dev` from the repository root (it starts both API and UI). |
 | `Port 5000 is already in use` | Another server is running. Close it, or on Windows: `netstat -ano \| findstr :5000` then `taskkill /PID <pid> /F`. Or set `PORT=5001` in the root `.env`; the Vite proxy follows it automatically. |
 | Vite started on 5174 instead of 5173 | Port 5173 is busy (an old Vite). Use the URL Vite prints, or close the old one. Reset links use the "App URL" from e-mail settings (default `http://localhost:5173`) — adjust it if needed. |
-| Scores / tasks differ from the script | Data was changed by earlier practice. Stop the server, run `npm run db:reset`, start again. |
+| Scores / tasks differ from the script | Data was changed by earlier practice. As super admin: **System → Demo data → Reset data**. Or stop the server and run `npm run db:reset` (Turso: `npm run db:reset -- --yes-erase-remote`). |
 | Demo login fails ("Invalid email or password") | Someone changed the password (e.g. the forgot-password step). Reset data as above. |
 | "Too many attempts" on login | Auth rate limit (50 per 15 min per IP). Restart the backend (limits are in memory). |
 | Forgot password says it's not available (503) | E-mail is disabled. Enable it in E-mail settings (step 6). |
@@ -136,7 +150,7 @@ All demo accounts use the password **`password123`**.
 ## Questions the examiner may ask during the demo
 
 ### Q: Can you prove the employee can't see other people's tasks?
-**[Basic]** As John, open a URL like `/app/tasks/3` (Jane's task). The API answers 403 "You do not have access to this task." and the page shows the error. The rule is in `getTaskForUser` ([taskService.js](../../backend/src/services/taskService.js) lines 44–50) and tested in [access.test.js](../../backend/tests/access.test.js).
+**[Basic]** As John, open a URL like `/app/tasks/3` (Jane's task). The API answers 403 "You do not have access to this task." and the page shows the error. The rule is in `getTaskForUser` ([taskService.js](../../backend/src/services/taskService.js) lines 45–51) and tested in [access.test.js](../../backend/tests/access.test.js).
 
 ### Q: What happens if John types `/app/reports` in the address bar?
 **[Basic]** The React guard `RequireAdmin` shows a 403 page ("Back to dashboard") instead of the reports. Even if he bypassed the UI, `GET /api/reports/workload` returns 403 because of `requireAdmin` on the server.
@@ -148,7 +162,7 @@ All demo accounts use the password **`password123`**.
 **[Basic]** No — with the **LOG** transport nothing leaves the machine; it is rendered, logged to the server console and marked SENT so it can be previewed. Switching to SMTP (e.g. Gmail with an app password, or Mailtrap) sends real e-mails with the same code.
 
 ### Q: Where is this data stored right now?
-**[Basic]** In memory inside the Node process, and after every committed write it is saved to `backend/data/smart_workflow.db` (atomic tmp + rename). Uploaded files are in `backend/uploads/attachments` and `backend/uploads/avatars`.
+**[Basic]** Check `/api/health`: `"database": "turso"` means the hosted Turso database; `"file"` means `backend/data/smart_workflow.db` (held in memory and saved after every committed write, atomic tmp + rename). Uploaded files are always on the server's disk, in `backend/uploads/`.
 
 ### Q: What happens to the demo data if I restart the server now?
 **[Basic]** Nothing is lost: on start the server reads the `.db` file back into memory. Only `npm run db:reset` wipes it.
@@ -157,4 +171,4 @@ All demo accounts use the password **`password123`**.
 **[Intermediate]** Open [allocationScoring.js](../../backend/src/services/allocationScoring.js): `WEIGHTS` on lines 26–32, skill fit on lines 60–74, the EDF simulation and deadline fit on lines 90–130, workload/focus/fairness on lines 135–149, the weighted total in `scoreCandidate` on lines 158–177, and the batch planner `planBatch` on lines 214–305. [allocationEngine.js](../../backend/src/services/allocationEngine.js) loads the data and turns scores into warnings and insights.
 
 ### Q: How do you know all this still works after your last change?
-**[Basic]** Run `npm test`: 161 integration tests in 13 files, each test file on a fresh in-memory database, covering access control, workflow, allocation and batch planning, uploads, e-mail and password reset, pagination, error handling and demo mode. `npm run check` also runs the frontend lint and production build.
+**[Basic]** Run `npm test`: 185 tests in 15 files, each test file on a fresh in-memory database, covering access control, workflow, allocation and batch planning, uploads, e-mail and password reset, pagination, error handling and demo mode. `npm run check` also runs the frontend lint and production build.

@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowRight, BarChart3, Bell, Building2, CornerDownLeft, FolderKanban, LayoutDashboard, ListTodo, Mail, Search, UserCheck, UserCircle, Users, Award } from 'lucide-react'
+import { DatabaseBackup, ArrowRight, BarChart3, Bell, Building2, CornerDownLeft, FolderKanban, LayoutDashboard, ListTodo, Mail, Search, UserCheck, UserCircle, Users, Award, Gauge } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { employeesApi, projectsApi, tasksApi } from '../lib/endpoints'
 import { STATUS_META } from '../lib/format'
@@ -22,8 +22,10 @@ const PAGES = [
   { label: 'Departments', to: '/app/departments', icon: Building2, admin: true },
   { label: 'Skills', to: '/app/skills', icon: Award, admin: true },
   { label: 'Users & approvals', to: '/app/approvals', icon: UserCheck, admin: true },
+  { label: 'Performance', to: '/app/performance', icon: Gauge },
   { label: 'Reports', to: '/app/reports', icon: BarChart3, admin: true },
   { label: 'E-mail settings', to: '/app/settings/email', icon: Mail, superAdmin: true },
+  { label: 'Demo data (reset)', to: '/app/settings/data', icon: DatabaseBackup, superAdmin: true },
   { label: 'Notifications', to: '/app/notifications', icon: Bell },
   { label: 'My profile', to: '/app/profile', icon: UserCircle },
 ]

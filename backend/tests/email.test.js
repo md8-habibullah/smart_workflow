@@ -232,7 +232,7 @@ describe('Forgot password & session revocation', () => {
   it('changing your own password returns a fresh token and revokes the old one', async () => {
     const old = await login(ACCOUNTS.rahim);
     await new Promise((r) => setTimeout(r, 1100));
-    const res = await api(old).post('/auth/change-password', { currentPassword: 'password123', newPassword: 'rahim-pass-2', confirmPassword: 'rahim-pass-2' });
+    const res = await api(old).post('/auth/change-password', { currentPassword: 'password@123', newPassword: 'rahim-pass-2', confirmPassword: 'rahim-pass-2' });
     expect(res.statusCode).toBe(200);
     expect(res.body.data.token).toBeTruthy();
     expect((await api(res.body.data.token).get('/auth/me')).statusCode).toBe(200);

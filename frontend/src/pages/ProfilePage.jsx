@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { useLocation } from 'react-router'
 import { useMutation } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
 import { Briefcase, Building2, KeyRound, Mail, Save, Award, UserCircle } from 'lucide-react'
@@ -13,6 +14,14 @@ import AvatarUploader from '../components/AvatarUploader'
 export default function ProfilePage() {
   const { user, refreshUser, displayName } = useAuth()
   const employee = user?.employee
+  // "Change password" in the user menu links here and goes straight to the field.
+  const { hash, key } = useLocation()
+  const currentPasswordRef = useRef(null)
+  useEffect(() => {
+    if (hash !== '#password') return
+    currentPasswordRef.current?.scrollIntoView({ block: 'center' })
+    currentPasswordRef.current?.focus({ preventScroll: true })
+  }, [hash, key])
 
   const [profile, setProfile] = useState({ fullName: employee?.fullName || '', phoneNumber: employee?.phoneNumber || '' })
   const [pw, setPw] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' })
@@ -79,7 +88,7 @@ export default function ProfilePage() {
             >
               <FormError error={changePassword.error} />
               <Field label="Current password">
-                {(id) => <Input id={id} type="password" autoComplete="current-password" value={pw.currentPassword} onChange={(e) => setPw({ ...pw, currentPassword: e.target.value })} />}
+                {(id) => <Input id={id} ref={currentPasswordRef} type="password" autoComplete="current-password" value={pw.currentPassword} onChange={(e) => setPw({ ...pw, currentPassword: e.target.value })} />}
               </Field>
               <Field label="New password" hint="At least 6 characters">
                 {(id) => <Input id={id} type="password" autoComplete="new-password" value={pw.newPassword} onChange={(e) => setPw({ ...pw, newPassword: e.target.value })} />}

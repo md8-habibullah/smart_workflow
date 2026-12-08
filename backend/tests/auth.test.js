@@ -26,7 +26,7 @@ describe('Authentication', () => {
   });
 
   it('logs in seeded accounts with the documented demo password', async () => {
-    const res = await api().post('/auth/login', { email: ACCOUNTS.admin, password: 'password123' });
+    const res = await api().post('/auth/login', { email: ACCOUNTS.admin, password: 'password@123' });
     expect(res.statusCode).toBe(200);
     expect(res.body.data.token).toBeTruthy();
     expect(res.body.data.user.role).toBe('ADMIN');
@@ -39,7 +39,7 @@ describe('Authentication', () => {
   });
 
   it('accepts emails case-insensitively', async () => {
-    const res = await api().post('/auth/login', { email: 'John.Doe@Allocate.Habibullah.DEV', password: 'password123' });
+    const res = await api().post('/auth/login', { email: 'John.Doe@Allocate.Habibullah.DEV', password: 'password@123' });
     expect(res.statusCode).toBe(200);
   });
 
@@ -115,7 +115,7 @@ describe('Authentication', () => {
     expect(wrong.statusCode).toBe(400);
 
     const ok = await api(token).post('/auth/change-password', {
-      currentPassword: 'password123',
+      currentPassword: 'password@123',
       newPassword: 'newpass123',
       confirmPassword: 'newpass123'
     });

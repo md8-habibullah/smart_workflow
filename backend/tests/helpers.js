@@ -14,8 +14,11 @@ export const ACCOUNTS = {
 
 const tokenCache = new Map();
 
-export const login = async (email, password = 'password123') => {
-  if (password === 'password123' && tokenCache.has(email)) return tokenCache.get(email);
+/** The seeded password of a built-in account (see src/config/demoAccounts.js). */
+export const passwordOf = (email) => (email === ACCOUNTS.superAdmin ? 'habibullah' : 'password@123');
+
+export const login = async (email, password = passwordOf(email)) => {
+  if (password === passwordOf(email) && tokenCache.has(email)) return tokenCache.get(email);
   const res = await request(app).post('/api/auth/login').send({ email, password });
   if (res.statusCode !== 200) throw new Error(`Login failed for ${email}: ${res.body.message}`);
   tokenCache.set(email, res.body.data.token);

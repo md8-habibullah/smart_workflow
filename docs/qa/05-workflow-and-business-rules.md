@@ -26,7 +26,7 @@ stateDiagram-v2
     REVIEW --> PENDING: unassign (admin)
 ```
 
-The status-change endpoint follows this table exactly ([taskService.js](../../backend/src/services/taskService.js) lines 25–32):
+The status-change endpoint follows this table exactly ([taskService.js](../../backend/src/services/taskService.js) lines 26–33):
 ```js
 export const TRANSITIONS = Object.freeze({
   PENDING: { CANCELLED: ['admin'] },
@@ -101,7 +101,7 @@ The original code had no status endpoint at all, so tasks could never be complet
 **[Basic]** The current assignment is closed with reason "Task cancelled" (so it no longer counts in anyone's workload), status becomes CANCELLED, history is written and the assignee is notified. A cancelled task can be **reopened** to PENDING by an admin, then reassigned or deleted. A test covers cancel → reopen → delete.
 
 ### Q: Why can only PENDING or CANCELLED tasks be deleted?
-**[Intermediate]** To protect real work records. A task with work logs, review history or an active person should not disappear by mistake. The admin must first cancel it (an explicit, logged decision). On delete, `ON DELETE CASCADE` removes the task's rows, and then the attachment files are removed from disk ([taskService.js](../../backend/src/services/taskService.js) lines 152–165).
+**[Intermediate]** To protect real work records. A task with work logs, review history or an active person should not disappear by mistake. The admin must first cancel it (an explicit, logged decision). On delete, `ON DELETE CASCADE` removes the task's rows, and then the attachment files are removed from disk ([taskService.js](../../backend/src/services/taskService.js) lines 159–172).
 
 ### Q: What does logging work do automatically?
 **[Intermediate]** If the task is ASSIGNED, the **first work log** moves it to IN_PROGRESS and writes an extra history line "ASSIGNED → IN_PROGRESS (first work log)" (lines 323–326). Logging hours also lowers `remaining_hours`, which lowers the employee's workload in the allocation engine.

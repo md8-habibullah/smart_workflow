@@ -32,7 +32,9 @@ const ApprovalsPage = lazy(() => import('./pages/admin/ApprovalsPage'))
 const ReportsPage = lazy(() => import('./pages/reports/ReportsPage'))
 const NotificationsPage = lazy(() => import('./pages/NotificationsPage'))
 const ProfilePage = lazy(() => import('./pages/ProfilePage'))
+const PerformancePage = lazy(() => import('./pages/performance/PerformancePage'))
 const EmailSettingsPage = lazy(() => import('./pages/settings/EmailSettingsPage'))
+const DataResetPage = lazy(() => import('./pages/settings/DataResetPage'))
 
 function RequireAuth({ children }) {
   const { status } = useAuth()
@@ -102,9 +104,11 @@ export default function App() {
           <Route path="skills" element={admin(<SkillsPage />)} />
           <Route path="approvals" element={admin(<ApprovalsPage />)} />
           <Route path="reports" element={admin(<ReportsPage />)} />
+          <Route path="performance" element={<PerformancePage />} />
           <Route path="notifications" element={<NotificationsPage />} />
           <Route path="profile" element={<ProfilePage />} />
           <Route path="settings/email" element={<RequireSuperAdmin><EmailSettingsPage /></RequireSuperAdmin>} />
+          <Route path="settings/data" element={<RequireSuperAdmin><DataResetPage /></RequireSuperAdmin>} />
           <Route path="*" element={<NotFoundPage inApp />} />
         </Route>
       </Route>

@@ -13,7 +13,7 @@ flowchart LR
       AUTH["authenticate()<br/>JWT + live account check"]
       RT["Routers<br/>/api/*"]
       CT["Controllers<br/>(HTTP ↔ domain)"]
-      SV["Services<br/>taskService · allocationEngine (+ allocationScoring)<br/>authService · mailService · dashboardService"]
+      SV["Services<br/>taskService · allocationEngine (+ allocationScoring)<br/>authService · mailService · dashboardService · performanceService (+ performanceScoring)"]
       RP["Repositories<br/>(parameterised SQL)"]
       DB[("SQLite via sql.js<br/>backend/data/smart_workflow.db")]
       MW --> AUTH --> RT --> CT --> SV --> RP --> DB
@@ -24,7 +24,7 @@ flowchart LR
 
 - **Development:** Vite serves the React app on `:5173` and proxies `/api` to Express on `:5000`, so there is no CORS friction.
 - **Production (single server):** `npm run build` writes `frontend/dist`; Express detects it and serves the SPA from `:5000` with an `index.html` fallback for client-side routes. One process, one port.
-- **Vercel:** two [services](https://vercel.com/docs/services) in `vercel.json`. `frontend` is the Vite build on the CDN, with an `index.html` fallback. `backend` is the Express app (`backend/src/app.js`) as a serverless function, which calls `enableOnDemandDelivery()` when `VERCEL` is set (no background timers on serverless). `/api/*` routes to `backend` and keeps its `/api` prefix. `VERCEL=1` switches on public demo mode (in-memory DB seeded per cold start). See [DEPLOYMENT.md](DEPLOYMENT.md).
+- **Vercel:** two [services](https://vercel.com/docs/services) in `vercel.json`. `frontend` is the Vite build on the CDN, with an `index.html` fallback. `backend` is the Express app (`backend/src/app.js`) as a serverless function, which calls `enableOnDemandDelivery()` when `VERCEL` is set (no background timers on serverless). `/api/*` routes to `backend` and keeps its `/api` prefix. `VERCEL=1` switches on public demo mode. Data is permanent when Turso is configured, otherwise an in-memory DB is seeded per cold start. See [DEPLOYMENT.md](DEPLOYMENT.md).
 
 ## 2. Backend layers
 
@@ -85,7 +85,8 @@ sequenceDiagram
 | Decision | Why |
 | --- | --- |
 | **sql.js + single exclusive queue** | sql.js has one in-memory connection. Without serialisation, two requests could interleave inside an async transaction ("cannot start a transaction within a transaction"). `runExclusive` chains every statement and transaction on one promise queue; the DB file is written atomically (`.tmp` + rename) after each committed write. |
-| **Versioned migrations (`PRAGMA user_version`)** | Existing databases upgrade in place. Migration 2 also repairs the broken legacy seed password hash. |
+| **Two drivers behind one `db.js`** | sql.js needs no setup (development, tests, viva). Setting `TURSO_DATABASE_URL` switches to Turso/libSQL for permanent storage, including on Vercel. Same SQL, so repositories and services are unchanged ([DATABASE.md](DATABASE.md#persistence-model)). |
+| **Versioned migrations** | Existing databases upgrade in place (version kept in `PRAGMA user_version`, or `_schema_version` on Turso). Migration 2 also repairs the broken legacy seed password hash. |
 | **Auth re-checks the account on every request** | Tokens carry only `{id, role}`; `authenticate` reloads the user so deactivation, rejection or role changes take effect immediately, not when the token expires. |
 | **Employees are scoped server-side** | `GET /tasks` forces `employeeId = me` for employees; task detail/comments/work logs check assignment history. The UI hides things, but the API enforces them. |
 | **Remaining hours, not estimates** | Workload = Σ max(0, estimate − logged hours) over active tasks, so logging work frees capacity. |
@@ -97,7 +98,8 @@ sequenceDiagram
 | **Pure scoring core** | `allocationScoring.js` has no imports: easy to unit-test, benchmark and reuse. The engine around it only loads data and explains results. |
 | **Optional offset pagination + `X-Total-Count`** | Old clients that omit `limit` still get the full array; the body shape never changes. The frontend uses it for infinite lists; the Kanban board still loads every task at once. |
 | **One repo, one `.env`, one install** | npm workspaces and a root `.env` read by both the backend and Vite (`VITE_*` only). The same Express app runs locally, as a single server, and as one Vercel function. |
-| **Public demo mode instead of a fake persistent DB on Vercel** | Serverless disks are read-only and instances are short-lived, so the database is in memory and reseeded; built-in accounts, SMTP and uploads are locked down. |
+| **Public demo mode on Vercel** | Serverless disks are read-only and instances are short-lived, so a file database cannot work there: data is either in Turso or temporary. Built-in accounts, SMTP and uploads are locked down. |
+| **Data reset in one transaction** | Visitors can spoil a shared demo. The super admin restores it from the app: delete + seed are one transaction, so no request ever sees an empty database. |
 
 ## 5. Repository layout
 
@@ -111,11 +113,11 @@ smart_workflow/
 │   ├── src/
 │   │   ├── app.js          # express app (also serves frontend/dist in single-server mode)
 │   │   ├── server.js       # listen, mail worker, graceful shutdown, crash handlers
-│   │   ├── config/         # env, db (queue/transactions), schema (migrations), seed
+│   │   ├── config/         # env, db (queue/transactions), drivers (sql.js, Turso), schema (migrations), seed
 │   │   ├── middleware/     # auth, rate limiters, uploads, error + 404/405 handlers
 │   │   ├── validators/     # Zod schemas for every request body / query
 │   │   ├── routes/ controllers/ services/ repositories/ utils/
-│   ├── tests/              # 12 Jest + supertest suites (in-memory DB)
+│   ├── tests/              # 15 Jest + supertest suites (in-memory DB)
 │   └── data/               # SQLite file (created on first run)
 ├── frontend/               # React app (official Vite template), reads ../.env
 │   └── src/
@@ -132,7 +134,7 @@ smart_workflow/
 
 - Passwords hashed with bcrypt (`bcryptjs`, 10 rounds); timing-safe dummy compare for unknown emails.
 - JWT secret required (≥ 32 chars) when `NODE_ENV=production`, except in public demo mode, which falls back to a fixed demo secret (its accounts and passwords are public).
-- Public demo mode: built-in `@allocate.habibullah.dev` accounts can't have their password, role, status or profile changed and get no reset links; SMTP is refused; uploads are off unless `DEMO_ALLOW_UPLOADS=true`.
+- Public demo mode: built-in `@allocate.habibullah.dev` accounts can't have their role, status or profile changed or their password reset by others, and get no reset links (users may change their own password); SMTP is refused; uploads are off unless `DEMO_ALLOW_UPLOADS=true`.
 - `trust proxy` when `TRUST_PROXY` is on (default on Vercel), so rate limits use the real client IP.
 - 500 responses carry a `reference` id, never a stack trace outside development.
 - Helmet headers, JSON body size limit (100 kB), login/register rate limit (50 / 15 min), global API limit (600 / min).

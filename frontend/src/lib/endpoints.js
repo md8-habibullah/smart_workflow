@@ -36,7 +36,7 @@ export const tasksApi = {
   create: (data) => api.post('/tasks', data),
   update: (id, data) => api.patch(`/tasks/${id}`, data),
   remove: (id) => api.del(`/tasks/${id}`),
-  setStatus: (id, status, note) => api.patch(`/tasks/${id}/status`, { status, note: note || undefined }),
+  setStatus: (id, status, note, rating) => api.patch(`/tasks/${id}/status`, { status, note: note || undefined, rating: rating ?? undefined }),
   history: (id) => api.get(`/tasks/${id}/history`),
   historyPage: (id, params) => api.page(`/tasks/${id}/history`, params),
   recommendations: (id) => api.get(`/tasks/${id}/recommendations`),
@@ -112,6 +112,7 @@ export const adminApi = {
 
 /** Super-admin system settings. */
 export const settingsApi = {
+  resetData: (password) => api.post('/settings/reset-data', { password }),
   email: () => api.get('/settings/email'),
   saveEmail: (data) => api.put('/settings/email', data),
   testEmail: (to, settings) => api.post('/settings/email/test', { to, settings }),
@@ -129,6 +130,12 @@ export const reportsApi = {
   departments: () => api.get('/reports/department-workload'),
   projects: () => api.get('/reports/project-progress'),
   performance: () => api.get('/reports/employee-performance')
+};
+
+export const performanceApi = {
+  team: (params) => api.get('/performance', params),
+  me: (params) => api.get('/performance/me', params),
+  employee: (id, params) => api.get(`/performance/employees/${id}`, params)
 };
 
 export const notificationsApi = {

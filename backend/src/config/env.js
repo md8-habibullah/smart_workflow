@@ -27,10 +27,18 @@ export const IS_VERCEL = Boolean(process.env.VERCEL);
 export const isDemoMode = () => (process.env.DEMO_MODE !== undefined ? process.env.DEMO_MODE === 'true' : IS_VERCEL);
 export const demoUploadsAllowed = () => !isDemoMode() || process.env.DEMO_ALLOW_UPLOADS === 'true';
 
+const LOCAL_LIBSQL = /^(file:|:memory:)/;
+const tursoUrl = (process.env.TURSO_DATABASE_URL || '').trim();
+// Tests must never reach a real database, whatever .env says.
+const TURSO_DATABASE_URL = NODE_ENV === 'test' && !LOCAL_LIBSQL.test(tursoUrl) ? '' : tursoUrl;
+/** A hosted (persistent, shared) database is configured. */
+export const IS_REMOTE_DB = Boolean(TURSO_DATABASE_URL) && !LOCAL_LIBSQL.test(TURSO_DATABASE_URL);
+
 const DEMO_JWT_FALLBACK = 'public-demo-only-secret-set-JWT_SECRET-for-real-deployments';
 let JWT_SECRET = process.env.JWT_SECRET || 'fallback_secret_key_for_dev_32chars';
 if (NODE_ENV === 'production' && (!process.env.JWT_SECRET || JWT_SECRET.length < 32)) {
-  if (!isDemoMode()) throw new Error('JWT_SECRET must be set to at least 32 characters in production.');
+  // With a persistent database a publicly known secret would let anyone forge a session.
+  if (!isDemoMode() || IS_REMOTE_DB) throw new Error('JWT_SECRET must be set to at least 32 characters in production.');
   // Demo data and passwords are public anyway; a stable fallback keeps sessions valid across serverless instances.
   JWT_SECRET = DEMO_JWT_FALLBACK;
   console.warn('JWT_SECRET is not set: using the public demo fallback. Set JWT_SECRET for any real deployment.');
@@ -39,8 +47,11 @@ if (NODE_ENV === 'production' && (!process.env.JWT_SECRET || JWT_SECRET.length <
 export const env = {
   PORT: Number(process.env.PORT) || 5000,
   NODE_ENV,
+  // Turso / libSQL. When set it is used instead of DB_FILE.
+  TURSO_DATABASE_URL,
+  TURSO_AUTH_TOKEN: (process.env.TURSO_AUTH_TOKEN || '').trim(),
   // ':memory:' = ephemeral database (tests, and the default on Vercel).
-  // Serverless disks are read-only and instances are short-lived, so Vercel always uses memory.
+  // Serverless disks are read-only and instances are short-lived, so without Turso Vercel always uses memory.
   DB_FILE: IS_VERCEL ? ':memory:' : process.env.DB_FILE || 'smart_workflow.db',
   JWT_SECRET,
   JWT_EXPIRES_IN: process.env.JWT_EXPIRES_IN || '24h',

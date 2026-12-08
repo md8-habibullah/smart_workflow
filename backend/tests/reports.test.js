@@ -40,7 +40,7 @@ describe('Reports, dashboard and notifications', () => {
     const { kpis, tasksByStatus } = res.body.data;
     expect(kpis.totalDepartments).toBe(4);
     expect(kpis.pendingApprovals).toBe(1);
-    expect(kpis.totalTasks).toBe(15);
+    expect(kpis.totalTasks).toBe(48); // 15 current + 33 delivered history
     expect(kpis.overdueTasks).toBe(1);
     expect(tasksByStatus.PENDING).toBe(5);
     expect(res.body.data.trend).toHaveLength(14);
@@ -63,7 +63,8 @@ describe('Reports, dashboard and notifications', () => {
     expect(res.body.data.trend.reduce((s, d) => s + d.hours, 0)).toBe(7.5);
     expect(res.body.data.skillCount).toBe(3);
     // Activity is scoped to John's own tasks.
-    expect(res.body.data.recentActivity.every((a) => [1, 14].includes(a.task_id))).toBe(true);
+    const own = (await api(john).get('/tasks')).body.data.map((t) => t.id);
+    expect(res.body.data.recentActivity.every((a) => own.includes(a.task_id))).toBe(true);
   });
 
   it('lists, marks and clears notifications per user', async () => {

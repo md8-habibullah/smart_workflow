@@ -39,15 +39,22 @@ describe('Public demo mode', () => {
   });
 
   it('protects the built-in accounts from lock-outs', async () => {
-    const own = await api(superAdmin).post('/auth/change-password', { currentPassword: 'password123', newPassword: 'hijack-1', confirmPassword: 'hijack-1' });
-    expect(own.statusCode).toBe(403);
-    expect(own.body.message).toMatch(/Public demo/);
-    expect((await api(admin).post('/admin/users/3/reset-password', { newPassword: 'hijack-1' })).statusCode).toBe(403);
+    const reset = await api(admin).post('/admin/users/3/reset-password', { newPassword: 'hijack-1' });
+    expect(reset.statusCode).toBe(403);
+    expect(reset.body.message).toMatch(/Public demo/);
     expect((await api(superAdmin).patch('/admin/users/2/role', { role: 'EMPLOYEE' })).statusCode).toBe(403);
     expect((await api(admin).patch('/admin/users/3/status', { isActive: false })).statusCode).toBe(403);
     expect((await api(john).patch('/auth/profile', { fullName: 'Hacked' })).statusCode).toBe(403);
     // Everyone can still sign in with the published password.
-    expect((await api().post('/auth/login', { email: ACCOUNTS.superAdmin, password: 'password123' })).statusCode).toBe(200);
+    expect((await api().post('/auth/login', { email: ACCOUNTS.superAdmin, password: 'habibullah' })).statusCode).toBe(200);
+  });
+
+  it('lets anyone signed in change their own password', async () => {
+    const token = await login(ACCOUNTS.alex);
+    const change = (currentPassword) => api(token).post('/auth/change-password', { currentPassword, newPassword: 'alex-new-1', confirmPassword: 'alex-new-1' });
+    expect((await change('not-the-old-one')).statusCode).toBe(400);
+    expect((await change('password@123')).statusCode).toBe(200);
+    expect((await api().post('/auth/login', { email: ACCOUNTS.alex, password: 'alex-new-1' })).statusCode).toBe(200);
   });
 
   it('lets visitors fully manage accounts they register themselves', async () => {

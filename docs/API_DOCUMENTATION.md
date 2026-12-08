@@ -13,8 +13,8 @@ Base URL: `http://localhost:5000/api` (Android Emulator: `http://10.0.2.2:5000/a
 {
   "fullName": "John Doe",
   "email": "john.doe@allocate.habibullah.dev",
-  "password": "password123",
-  "confirmPassword": "password123",
+  "password": "password@123",
+  "confirmPassword": "password@123",
   "jobPosition": "Software Engineer",
   "phoneNumber": "+8801700000002",
   "departmentId": 1
@@ -40,7 +40,7 @@ Base URL: `http://localhost:5000/api` (Android Emulator: `http://10.0.2.2:5000/a
 ```json
 {
   "email": "admin@allocate.habibullah.dev",
-  "password": "password123"
+  "password": "password@123"
 }
 ```
 - **Response (200 OK):**

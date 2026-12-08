@@ -39,7 +39,7 @@
     "test": "npm test -w backend",
     "lint": "npm run lint -w frontend",
     "check": "npm test && npm run lint && npm run build",
-    "db:reset": "npm run db:reset -w backend",
+    "db:reset": "npm run db:reset -w backend --",
     "db:migrate": "npm run db:migrate -w backend",
     "db:status": "npm run db:status -w backend"
   },

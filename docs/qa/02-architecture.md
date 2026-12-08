@@ -19,7 +19,7 @@ flowchart LR
       CT["Controllers<br/>Zod validation · HTTP shape"]
       SV["Services<br/>taskService · allocationEngine<br/>authService · mailService · dashboardService"]
       RP["Repositories<br/>parameterised SQL"]
-      DB[("sql.js in memory<br/>+ data/smart_workflow.db")]
+      DB[("SQLite: sql.js + data/smart_workflow.db<br/>or Turso (libSQL)")]
       MW --> RT --> CT --> SV --> RP --> DB
       CT --> RP
       W["Mail worker<br/>(outbox drain)"] --> RP
@@ -34,9 +34,9 @@ flowchart LR
 **[Basic]** It is a **client–server web application**:
 - The **frontend** is a React Single-Page Application (SPA). It talks to the backend only through a JSON REST API.
 - The **backend** is an Express application with a **layered architecture**: routes → controllers → services → repositories → database.
-- The **database** is SQLite, run in memory by sql.js and saved to one file after every write.
+- The **database** is SQLite: by default run in memory by sql.js and saved to one file after every write; with `TURSO_DATABASE_URL` set, hosted on Turso.
 - A small **background mail worker** sends e-mails from an outbox table.
-In development, Vite serves React on port 5173 and proxies `/api` to Express on 5000. In single-server production, Express serves the built React files itself ([app.js](../../backend/src/app.js) lines 90–94), so it is one process on one port. On Vercel, `vercel.json` declares two services: `frontend` (the React build on the CDN) and `backend` (the same Express app as a serverless function), routed by path on one domain.
+In development, Vite serves React on port 5173 and proxies `/api` to Express on 5000. In single-server production, Express serves the built React files itself ([app.js](../../backend/src/app.js) lines 92–96), so it is one process on one port. On Vercel, `vercel.json` declares two services: `frontend` (the React build on the CDN) and `backend` (the same Express app as a serverless function), routed by path on one domain.
 
 ### Q: What are the layers and what is the job of each?
 **[Basic]**
@@ -57,7 +57,7 @@ The allocation maths is split out into [allocationScoring.js](../../backend/src/
 **[Intermediate]** Layers give **separation of concerns**:
 - You can test business rules without HTTP details, and change SQL without touching rules.
 - The allocation engine is reused by five features (recommendations, assign, reassign, auto-assign, auto-allocate) because it does not depend on `req`; its scoring core does not even depend on the database.
-- If we move from SQLite to PostgreSQL, only `config/db.js` and some SQL in repositories change; services and controllers stay the same.
+- If we move from SQLite to PostgreSQL, only `config/db.js`, a new driver and some SQL in repositories change (adding Turso needed no repository SQL changes); services and controllers stay the same.
 - New team members know where to look: "Where is the SQL for tasks?" → `taskRepository.js`.
 
 Simple CRUD controllers (skills, departments) call repositories directly, because a service would only pass data through. That is a deliberate, pragmatic choice.
@@ -73,7 +73,7 @@ sequenceDiagram
     participant C as taskController.changeStatus
     participant S as taskService.changeStatus
     participant Q as db.js runExclusive / withTransaction
-    participant DB as sql.js + .db file
+    participant DB as sql.js file or Turso
     UI->>APP: PATCH /api/tasks/1/status (Bearer token)
     APP->>APP: helmet, CORS, express.json(100kb), apiRateLimiter
     APP->>R: router for /api/tasks
@@ -86,12 +86,12 @@ sequenceDiagram
     S->>DB: load task, check TRANSITIONS + actor
     S->>DB: UPDATE tasks, INSERT task_history
     S->>DB: INSERT notifications (+ email_outbox) for admins
-    Q->>DB: COMMIT, then saveDb() (tmp + rename)
+    Q->>DB: COMMIT (file store then saves: tmp + rename)
     C-->>UI: 200 { success, message, data: task }
     UI->>UI: invalidate ['tasks','task','dashboard'] queries
 ```
 
-Files: [app.js](../../backend/src/app.js) → [taskRoutes.js](../../backend/src/routes/taskRoutes.js) line 23 → [authMiddleware.js](../../backend/src/middleware/authMiddleware.js) lines 22–69 → [taskController.js](../../backend/src/controllers/taskController.js) lines 64–70 → [taskService.js](../../backend/src/services/taskService.js) lines 169–214 → [db.js](../../backend/src/config/db.js) lines 156–177.
+Files: [app.js](../../backend/src/app.js) → [taskRoutes.js](../../backend/src/routes/taskRoutes.js) line 23 → [authMiddleware.js](../../backend/src/middleware/authMiddleware.js) lines 22–69 → [taskController.js](../../backend/src/controllers/taskController.js) lines 64–70 → [taskService.js](../../backend/src/services/taskService.js) lines 176–229 → [db.js](../../backend/src/config/db.js) lines 105–122.
 
 ### Q: What happens when something goes wrong inside that request?
 **[Intermediate]**
@@ -109,7 +109,8 @@ Files: [app.js](../../backend/src/app.js) → [taskRoutes.js](../../backend/src/
 | --- | --- | --- |
 | **Layered architecture** | routes/controllers/services/repositories | Separation of concerns |
 | **Repository** | `*Repository.js` with optional executor `ex` | SQL in one place; same function works inside or outside a transaction |
-| **Singleton** (shared resource) | one `db` connection exported from [db.js](../../backend/src/config/db.js) | Exactly one in-memory database per process |
+| **Singleton** (shared resource) | one store opened by [db.js](../../backend/src/config/db.js) | Exactly one database handle per process |
+| **Strategy / driver** | `config/drivers/sqljs.js`, `config/drivers/libsql.js` | Swap the database engine without touching repositories |
 | **Unit of Work / Transaction script** | `withTransaction(async (tx) => …)` | Multi-step changes are all-or-nothing |
 | **Producer–consumer queue** | `runExclusive` promise chain | Statements never interleave |
 | **State machine** | `TRANSITIONS` in [taskService.js](../../backend/src/services/taskService.js) | Only legal status changes, with role per transition |
@@ -123,9 +124,9 @@ Files: [app.js](../../backend/src/app.js) → [taskRoutes.js](../../backend/src/
 ### Q: Explain the "optional executor" (`ex`) idea in the repositories.
 **[Intermediate]** Every repository function has a last parameter `ex = defaultExecutor`:
 ```js
-// backend/src/repositories/userRepository.js, line 37
+// backend/src/repositories/userRepository.js, line 39
 export const updatePassword = (userId, passwordHash, ex = defaultExecutor) =>
-  ex.query(`UPDATE users SET password_hash = ?, password_changed_at = DATETIME('now') ... WHERE id = ?`, [passwordHash, userId]);
+  ex.query(`UPDATE users SET password_hash = ?, password_changed_at = ? ... WHERE id = ?`, [passwordHash, toSqlDateTime(new Date()), userId]);
 ```
 - Called normally, it uses `defaultExecutor` (`{ query, queryOne }`), and each call is its own queued statement.
 - Called with `tx` from `withTransaction`, it runs **inside** the open transaction.
@@ -164,11 +165,11 @@ The frontend client ([api.js](../../frontend/src/lib/api.js)) relies on this: it
 - `app.listen(PORT)`; if the port is busy, it prints a clear message and exits (lines 20–27).
 - After listening, it starts the mail worker if `EMAIL_WORKER` is on (line 17).
 - On `SIGINT`/`SIGTERM` it stops the worker, calls `saveDb()` one more time, closes the server, and force-exits after 3 seconds (lines 29–37).
-- Last line of defence (lines 39–68): an `unhandledRejection` is only logged (one stray promise must not take the API down). An `uncaughtException` means the process state is unknown, so it stops the worker, runs `ROLLBACK` (never save a half-finished transaction), saves the committed data and exits with code 1 so a supervisor can restart it.
+- Last line of defence (lines 39–63): an `unhandledRejection` is only logged (one stray promise must not take the API down). An `uncaughtException` means the process state is unknown, so it stops the worker, runs `ROLLBACK` (never save a half-finished transaction), saves the committed data and exits with code 1 so a supervisor can restart it.
 - On Vercel, `server.js` is not used: the `backend` service runs the app exported by [app.js](../../backend/src/app.js), and the platform manages the process.
 
 ### Q: Where is configuration kept?
-**[Basic]** In **one** file for the whole repository: the root `.env` (template `.env.example`), loaded by [env.js](../../backend/src/config/env.js) from `ROOT_DIR`: `PORT`, `NODE_ENV`, `DB_FILE`, `JWT_SECRET`, `JWT_EXPIRES_IN`, `BCRYPT_ROUNDS`, `UPLOAD_DIR`, `MAX_UPLOAD_MB`, `SETTINGS_SECRET`, `EMAIL_WORKER`, `PASSWORD_RESET_TTL_MINUTES`, `DEMO_MODE`, `DEMO_ALLOW_UPLOADS`, `TRUST_PROXY`, `ALLOWED_ORIGINS`, plus `VITE_*` keys for the frontend. Variables already set in the environment win (that is how Vercel and the tests configure the app). Each has a safe default for development. In production, a missing or short `JWT_SECRET` stops the server unless demo mode is on (lines 31–37). `NODE_ENV` must **not** go into `.env`: Vite reads the same file and would bundle React's development build. E-mail settings are the exception: they are stored in the database (see [07-email-system.md](07-email-system.md)).
+**[Basic]** In **one** file for the whole repository: the root `.env` (template `.env.example`), loaded by [env.js](../../backend/src/config/env.js) from `ROOT_DIR`: `PORT`, `NODE_ENV`, `DB_FILE`, `JWT_SECRET`, `JWT_EXPIRES_IN`, `BCRYPT_ROUNDS`, `UPLOAD_DIR`, `MAX_UPLOAD_MB`, `SETTINGS_SECRET`, `EMAIL_WORKER`, `PASSWORD_RESET_TTL_MINUTES`, `DEMO_MODE`, `DEMO_ALLOW_UPLOADS`, `TRUST_PROXY`, `ALLOWED_ORIGINS`, plus `VITE_*` keys for the frontend. Variables already set in the environment win (that is how Vercel and the tests configure the app). Each has a safe default for development. In production, a missing or short `JWT_SECRET` stops the server unless demo mode is on (lines 38–45). `NODE_ENV` must **not** go into `.env`: Vite reads the same file and would bundle React's development build. E-mail settings are the exception: they are stored in the database (see [07-email-system.md](07-email-system.md)).
 
 ### Q: How is the repository organised, and why one install?
 **[Basic]** The root [package.json](../../package.json) is an **npm workspace** with two packages, `backend` and `frontend`. One `npm install` installs both into one `node_modules`, with **one** `package-lock.json` (the per-folder lockfiles and per-folder `.env` files were removed). Root scripts delegate with `-w`: `dev` runs both halves with `concurrently`, `check` runs tests + lint + build. Benefits: one command for teammates and examiners, no version drift between two lockfiles, and Vercel can build the whole thing from the repo root. Node.js 20 or newer is required (`engines`).
@@ -180,11 +181,11 @@ The frontend client ([api.js](../../frontend/src/lib/api.js)) relies on this: it
 **[Basic]** [api.js](../../frontend/src/lib/api.js) uses `import.meta.env.VITE_API_BASE_URL || '/api'`. In development `/api` is proxied by Vite ([vite.config.js](../../frontend/vite.config.js), which reads the root `.env` through `envDir: '..'`) to `http://localhost:5000`, so there is no CORS problem. In single-server production and on Vercel the same origin serves both, so `/api` works too.
 
 ### Q: Is the backend stateless?
-**[Intermediate]** The **HTTP layer** is stateless: no server sessions; every request carries a JWT. But the **process** holds state: the in-memory database, the exclusive queue, and the mail worker timer. That is why you can't just run two copies of the server on the same `.db` file (see [10-hard-and-cross-questions.md](10-hard-and-cross-questions.md)). On Vercel the same fact shows up differently: two warm instances each have their own in-memory demo database.
+**[Intermediate]** The **HTTP layer** is stateless: no server sessions; every request carries a JWT. The **process** holds the exclusive queue and the mail worker timer, and with the default sql.js store also the whole database. That is why you can't run two servers on the same `.db` file (see [10-hard-and-cross-questions.md](10-hard-and-cross-questions.md)). With Turso the data is outside the process, so several instances can share it.
 
 ### Q: How would you add a new feature, for example "task tags"?
 **[Intermediate]**
-1. Add migration 6 in [schema.js](../../backend/src/config/schema.js) (`tags`, `task_tags` tables). Never edit old migrations.
+1. Add migration 8 in [schema.js](../../backend/src/config/schema.js) (`tags`, `task_tags` tables). Never edit old migrations.
 2. Add `tagRepository.js` with parameterised SQL and the `ex` parameter.
 3. Add Zod schemas in [schemas.js](../../backend/src/validators/schemas.js).
 4. Add controller + routes with `authenticate`/`requireAdmin`.
@@ -198,4 +199,4 @@ The frontend client ([api.js](../../frontend/src/lib/api.js)) relies on this: it
 **[Intermediate]** Express is the most widely known Node framework; it is small and easy to explain in a viva. NestJS adds decorators, modules and dependency injection, which is powerful but heavy for this size. Fastify is faster, but at our scale the bottleneck is the database, not the HTTP framework.
 
 ### Q: Why ES modules (`import`) on the backend?
-**[Basic]** `"type": "module"` in [package.json](../../backend/package.json). It is the modern JavaScript standard, the same syntax as the frontend, and it allows **top-level `await`**, which [db.js](../../backend/src/config/db.js) line 23 uses to load the sql.js WebAssembly module before anything else runs.
+**[Basic]** `"type": "module"` in [package.json](../../backend/package.json). It is the modern JavaScript standard, the same syntax as the frontend, and it allows **top-level `await`**, which [db.js](../../backend/src/config/db.js) lines 13–15 and 52 use to open and prepare the database before anything else runs.

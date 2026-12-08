@@ -30,7 +30,7 @@ export default function DemoNotice({ variant = 'bar', className }) {
       <p className={cn('flex items-start gap-2 rounded-xl bg-amber-50 px-3 py-2.5 text-xs text-amber-900 ring-1 ring-amber-200', className)}>
         <FlaskConical className="mt-0.5 size-4 shrink-0" />
         <span>
-          <b>Public demo.</b> Sign in with any demo account below. Everything you change is temporary and resets automatically.
+          <b>Public demo.</b> Sign in with any demo account below. {data.persistent ? 'Changes are saved and visible to other visitors.' : 'Everything you change is temporary and resets automatically.'}
         </span>
       </p>
     )
@@ -41,7 +41,7 @@ export default function DemoNotice({ variant = 'bar', className }) {
     <div className={cn('flex items-center gap-2 border-b border-amber-200 bg-amber-50 px-4 py-1.5 text-xs text-amber-900 sm:px-6', className)}>
       <FlaskConical className="size-3.5 shrink-0" />
       <p className="flex-1">
-        <b>Public demo:</b> data is shared with other visitors and resets automatically. E-mail is log-only and the built-in accounts are protected.
+        <b>Public demo:</b> data is shared with other visitors{data.persistent ? ' and saved' : ' and resets automatically'}. E-mail is log-only.
       </p>
       <button
         type="button"

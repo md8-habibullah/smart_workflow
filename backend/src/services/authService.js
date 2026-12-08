@@ -1,7 +1,7 @@
 import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
-import { env } from '../config/env.js';
+import { env, IS_REMOTE_DB, demoUploadsAllowed, isDemoMode } from '../config/env.js';
 import { withTransaction } from '../config/db.js';
 import * as userRepository from '../repositories/userRepository.js';
 import * as employeeRepository from '../repositories/employeeRepository.js';
@@ -10,7 +10,6 @@ import * as notificationRepository from '../repositories/notificationRepository.
 import * as emailRepository from '../repositories/emailRepository.js';
 import { sha256 } from '../utils/secretBox.js';
 import { assertNotProtectedDemoAccount, isProtectedDemoAccount } from '../utils/demo.js';
-import { demoUploadsAllowed, isDemoMode } from '../config/env.js';
 import { AppError, badRequest, conflict, unauthorized } from '../utils/errors.js';
 
 // Constant-time-ish defence against user enumeration: compare against a dummy hash when the email is unknown.
@@ -141,7 +140,7 @@ export const getSessionUser = async (userId) => {
 
 export const changePassword = async (userId, currentPassword, newPassword) => {
   const user = await userRepository.findUserWithPasswordById(userId);
-  assertNotProtectedDemoAccount(user.email, 'changing the password');
+  // Allowed on the public demo too: a data reset gives the demo accounts their password back.
   if (!(await bcrypt.compare(currentPassword, user.password_hash))) {
     throw badRequest('Current password is incorrect.', [{ field: 'currentPassword', message: 'Current password is incorrect.' }]);
   }
@@ -156,7 +155,7 @@ export const changePassword = async (userId, currentPassword, newPassword) => {
 /** Public: whether self-service password reset is available (e-mail enabled). */
 export const getPublicOptions = async () => {
   const settings = await emailRepository.getSettings();
-  return { passwordResetByEmail: Boolean(settings?.enabled), demoMode: isDemoMode(), uploadsEnabled: demoUploadsAllowed() };
+  return { passwordResetByEmail: Boolean(settings?.enabled), demoMode: isDemoMode(), uploadsEnabled: demoUploadsAllowed(), persistent: IS_REMOTE_DB };
 };
 
 /**

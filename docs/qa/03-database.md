@@ -5,7 +5,7 @@ Related reading: [schema.js](../../backend/src/config/schema.js), [db.js](../../
 
 ---
 
-## Entity–relationship diagram (schema v6)
+## Entity–relationship diagram (schema v8; see also `task_reviews` in [DATABASE.md](../ai/DATABASE.md))
 
 ```mermaid
 erDiagram
@@ -63,7 +63,7 @@ erDiagram
 ## Schema and relations
 
 ### Q: Why are `users` and `employees` separate tables?
-**[Intermediate]** They hold different concerns. `users` = **authentication and authorisation** (email, password hash, role, approval, active). `employees` = **HR profile** (code, name, department, position, capacity). It is a 1:1 relation enforced by `user_id INTEGER NOT NULL UNIQUE` with `ON DELETE CASCADE` ([schema.js](../../backend/src/config/schema.js) lines 49–64). Benefits: the auth query in `authenticate` reads a small table; password hashes are never selected together with profile data by accident (`findUserById` uses a `PUBLIC_COLUMNS` list without the hash, [userRepository.js](../../backend/src/repositories/userRepository.js)).
+**[Intermediate]** They hold different concerns. `users` = **authentication and authorisation** (email, password hash, role, approval, active). `employees` = **HR profile** (code, name, department, position, capacity). It is a 1:1 relation enforced by `user_id INTEGER NOT NULL UNIQUE` with `ON DELETE CASCADE` ([schema.js](../../backend/src/config/schema.js) lines 51–66). Benefits: the auth query in `authenticate` reads a small table; password hashes are never selected together with profile data by accident (`findUserById` uses a `PUBLIC_COLUMNS` list without the hash, [userRepository.js](../../backend/src/repositories/userRepository.js)).
 
 ### Q: Why do admins also have an `employees` row?
 **[Basic]** So every account has a name, code and department to show in the UI and in history ("System Administrator (EMP001)"). Admins are **excluded from allocation** by the filter `u.role = 'EMPLOYEE'` in [allocationEngine.js](../../backend/src/services/allocationEngine.js) line 48.
@@ -80,7 +80,7 @@ The current assignee is found with `LEFT JOIN task_assignments ta ON ta.task_id 
 ### Q: What is a "generated column" and where do you use it?
 **[Intermediate]** A column whose value is calculated by the database from other columns. In `employee_skills` and `task_skills`:
 ```sql
--- backend/src/config/schema.js, line 78
+-- backend/src/config/schema.js, line 80
 numeric_score INTEGER GENERATED ALWAYS AS (CASE proficiency_level WHEN 'BEGINNER' THEN 25 ... WHEN 'EXPERT' THEN 100 END) STORED
 ```
 The application only writes the level text; the database keeps the number in sync automatically, so the two can **never disagree**. The allocation engine compares numbers (`score < req.min_numeric_score`).
@@ -124,7 +124,7 @@ The application validates first with Zod; the constraints are the **last line of
 ### Q: Explain the partial unique index `uq_assignments_one_current`.
 **[Hard]**
 ```sql
--- backend/src/config/schema.js, lines 213-214
+-- backend/src/config/schema.js, lines 215–216
 CREATE UNIQUE INDEX IF NOT EXISTS uq_assignments_one_current
   ON task_assignments(task_id) WHERE is_current = 1;
 ```
@@ -138,7 +138,7 @@ The uniqueness applies **only to rows where `is_current = 1`**. So a task may ha
 In practice the app **deactivates** users instead of deleting them.
 
 ### Q: How do you make sure SQLite actually enforces foreign keys?
-**[Hard]** SQLite has foreign keys **off by default**, per connection. [db.js](../../backend/src/config/db.js) runs `PRAGMA foreign_keys = ON;` at startup (line 65) **and before every statement and transaction** (lines 138 and 155), because the comment on line 64 notes that `db.export()` (used when saving) resets connection pragmas in sql.js.
+**[Hard]** SQLite has foreign keys **off by default**, per connection. [drivers/sqljs.js](../../backend/src/config/drivers/sqljs.js) switches them on (`PRAGMA foreign_keys = ON;`, line 44) **before every statement and transaction** (lines 56 and 60), because the comment on line 43 notes that `db.export()` (used when saving) resets connection pragmas in sql.js. Turso has them on already; its driver checks at startup and refuses to run otherwise.
 
 ### Q: Which indexes do you have and why?
 **[Intermediate]**
@@ -170,25 +170,27 @@ Honest note: `idx_users_email` is **redundant**, because `email UNIQUE` already 
 ## Migrations and backups
 
 ### Q: How do migrations work?
-**[Intermediate]** [schema.js](../../backend/src/config/schema.js) has an ordered array `migrations` (5 functions). SQLite's `PRAGMA user_version` (an integer stored in the file header) records how many have run.
+**[Intermediate]** [schema.js](../../backend/src/config/schema.js) has an ordered array `migrations` (8 functions). The database records how many have run: in SQLite's `PRAGMA user_version` (an integer in the file header), or in a `_schema_version` table on Turso.
 ```js
-// backend/src/config/schema.js, lines 318-331
-export const runMigrations = (db) => {
-  const current = db.exec('PRAGMA user_version')[0].values[0][0];
+// backend/src/config/schema.js, lines 387-403
+export const runMigrations = async (store) => {
+  const current = await store.readVersion();
   for (let version = current + 1; version <= migrations.length; version++) {
-    db.exec('BEGIN');
+    const handle = await store.begin();
     try {
-      migrations[version - 1](db);
-      db.exec(`PRAGMA user_version = ${version}`);
-      db.exec('COMMIT');
+      if ((await store.readVersion(handle)) < version) {   // re-check under the write lock
+        await migrations[version - 1](migrationApi(handle));
+        await store.writeVersion(handle, version);
+      }
+      await handle.commit();
     } catch (err) {
-      db.exec('ROLLBACK');
+      await handle.rollback();
       throw new Error(`Database migration ${version} failed: ${err.message}`);
     }
   }
 };
 ```
-Each pending migration runs in **its own transaction** together with the version bump, so a failed migration leaves the DB at the previous version. `SCHEMA_VERSION = migrations.length` (line 316), currently **6**.
+Each pending migration runs in **its own transaction** together with the version bump, so a failed migration leaves the DB at the previous version. `SCHEMA_VERSION = migrations.length` (line 360), currently **8**.
 
 ### Q: What does each migration do?
 **[Basic]**
@@ -201,6 +203,8 @@ Each pending migration runs in **its own transaction** together with the version
 | 4 | `users.password_changed_at`, `email_settings` (single row), `email_outbox`, `password_resets` |
 | 5 | Repair: adds `users.password_changed_at` to databases that ran an early build of migration 4 (a no-op on correct databases) |
 | 6 | Moves the built-in demo accounts (and the default sender address) to `@allocate.habibullah.dev`; skips an address whose new form already exists |
+| 7 | `task_reviews` table + indexes: the manager rating given when a task is approved (employee performance) |
+| 8 | New passwords for the built-in accounts (super admin separate; others `password@123`). A **data** migration: no table changes |
 
 *Why a repair migration?* Some databases ran an early build of migration 4 that did not add the column. Editing migration 4 would not help them (they are already at `user_version = 4` and never re-run it), so a new migration fixes them. That is the "never edit a released migration" rule in practice.
 
@@ -211,32 +215,31 @@ Each pending migration runs in **its own transaction** together with the version
 **[Hard]** To be **idempotent** for databases created before versioning existed (they have tables but `user_version = 0`). Migration 1 must not fail on existing tables, and migrations 2–5 check whether a column exists before `ALTER TABLE … ADD COLUMN`, because SQLite has no `ADD COLUMN IF NOT EXISTS`.
 
 ### Q: How are backups made before a migration?
-**[Intermediate]** [db.js](../../backend/src/config/db.js) lines 53–61, `backupBeforeMigration(fromVersion)`: if the file exists, is not in-memory, and its version is between 1 and `SCHEMA_VERSION − 1`, it copies the file to `backend/data/backups/<name>.v<old>.<timestamp>.db` **before** running migrations. To roll back: stop the server and copy the backup over `smart_workflow.db`. The `backups/` folder is git-ignored.
+**[Intermediate]** `backup()` in [drivers/sqljs.js](../../backend/src/config/drivers/sqljs.js) lines 97–106: if the file exists, is not in-memory, and its version is between 1 and `SCHEMA_VERSION − 1`, it copies the file to `backend/data/backups/<name>.v<old>.<timestamp>.db` **before** migrations run. To roll back: stop the server and copy the backup over `smart_workflow.db`. The `backups/` folder is git-ignored. On Turso we rely on the service's own backups.
 
 ---
 
 ## Transactions and ACID
 
 ### Q: How do you use transactions?
-**[Intermediate]** `withTransaction(callback)` in [db.js](../../backend/src/config/db.js) lines 153–174:
+**[Intermediate]** `withTransaction(callback)` in [db.js](../../backend/src/config/db.js) lines 105–122:
 ```js
 export const withTransaction = (callback) =>
   runExclusive(async () => {
-    db.exec('PRAGMA foreign_keys = ON;');
-    db.exec('BEGIN IMMEDIATE');
-    const tx = { query: async (sql, params = []) => execute(sql, params), queryOne: ... };
+    const handle = await store.begin();   // BEGIN (a write transaction)
+    const tx = { query: ..., queryOne: ..., batch: ... };
     try {
       const result = await callback(tx);
-      db.exec('COMMIT');
-      saveDb();
+      await handle.commit();
+      store.persist();                    // file store: save to disk; Turso: nothing to do
       return result;
     } catch (error) {
-      try { db.exec('ROLLBACK'); } catch { /* already closed */ }
+      await handle.rollback();
       throw error;
     }
   });
 ```
-Example: assigning a task closes the old assignment, inserts the new one, updates status, writes history, inserts notifications **and** outbox e-mails — all in one transaction ([taskService.js](../../backend/src/services/taskService.js) lines 218–252).
+Example: assigning a task closes the old assignment, inserts the new one, updates status, writes history, inserts notifications **and** outbox e-mails — all in one transaction ([taskService.js](../../backend/src/services/taskService.js) lines 233–267).
 
 ### Q: Explain ACID for your system.
 **[Hard]**
@@ -252,46 +255,37 @@ Example: assigning a task closes the old assignment, inserts the new one, update
 
 ## How the `.db` file is used directly in code
 
-This section walks through [db.js](../../backend/src/config/db.js) line by line.
+The database code has two parts: [db.js](../../backend/src/config/db.js) (queue, transactions, startup) and one **driver**. The default driver, [drivers/sqljs.js](../../backend/src/config/drivers/sqljs.js), works with the file; this section walks through it. The Turso driver is covered at the end.
 
 ### Q: How is `backend/data/smart_workflow.db` opened?
 **[Intermediate]**
 ```js
-// db.js lines 20-35
-const inMemory = env.DB_FILE === ':memory:';
-const dbDir = path.resolve(__dirname, '../../data');
-const dbPath = inMemory ? null : path.resolve(dbDir, env.DB_FILE);
-
-const SQL = await initSqlJs({ locateFile: (file) => path.join(sqlJsDir, file) }); // SQLite in WebAssembly (path explicit so Vercel bundles the .wasm)
-
-const openDatabase = () => {
-  if (dbPath && fs.existsSync(dbPath)) {
-    return new SQL.Database(fs.readFileSync(dbPath)); // read the WHOLE file into memory
-  }
-  return new SQL.Database();                          // new empty database
-};
-
-export let db = openDatabase();
+// drivers/sqljs.js lines 78-81
+export const openSqlJs = async (dbFile) => {
+  const SQL = await loadSqlJs();                    // SQLite compiled to WebAssembly
+  const dbPath = dbFile === ':memory:' ? null : path.resolve(dbDir, dbFile);
+  let db = dbPath && fs.existsSync(dbPath)
+    ? new SQL.Database(fs.readFileSync(dbPath))     // read the WHOLE file into memory
+    : new SQL.Database();                           // new empty database
 ```
-1. `env.DB_FILE` defaults to `smart_workflow.db` ([env.js](../../backend/src/config/env.js) line 44; always `:memory:` on Vercel); the path is always inside `backend/data/`.
-2. `initSqlJs()` loads the WebAssembly SQLite engine (top-level `await`).
+1. `env.DB_FILE` defaults to `smart_workflow.db` ([env.js](../../backend/src/config/env.js) line 55; always `:memory:` on Vercel); the path is always inside `backend/data/`.
+2. `loadSqlJs()` loads the WebAssembly SQLite engine (`db.js` awaits it at the top level).
 3. `fs.readFileSync` reads the file's bytes; `new SQL.Database(bytes)` creates an **in-memory** database from them.
 4. From now on **all reads and writes happen in RAM**. The file on disk is only a saved copy.
 
 ### Q: What happens right after opening?
-**[Intermediate]** `initialise()` (lines 66–83) runs once at import time:
-1. `PRAGMA foreign_keys = ON`.
-2. Reads `PRAGMA user_version` (old version).
-3. `backupBeforeMigration` copies the file if an upgrade is needed.
-4. `runMigrations(db)` applies pending migrations.
-5. If `users` is empty → `populateSeedData(db)` (demo data).
-6. `saveDb()` writes the result to disk.
+**[Intermediate]** `initialise()` ([db.js](../../backend/src/config/db.js) lines 36–50) runs once at import time:
+1. Reads the stored schema version.
+2. `backup()` copies the file if an upgrade is needed.
+3. `runMigrations(store)` applies pending migrations, each in its own transaction.
+4. If `users` is empty → inserts the demo data in one transaction.
+5. Saves the result.
 
 ### Q: How is data read?
-**[Intermediate]** `execute()` (lines 100–116) prepares a statement, binds parameters, and steps through rows:
+**[Intermediate]** `execute()` (drivers/sqljs.js lines 27–42) prepares a statement, binds parameters, and steps through rows:
 ```js
 const stmt = db.prepare(sql);
-stmt.bind(normaliseParams(params));     // undefined → null, true/false → 1/0
+stmt.bind(normalise(params));           // undefined → null, true/false → 1/0
 const columns = stmt.getColumnNames();
 if (columns.length > 0) {               // SELECT-like: return row objects
   const rows = [];
@@ -306,29 +300,29 @@ return { insertId: ..., affectedRows: ... };
 Reads never touch the disk; they read the in-memory database. `stmt.free()` in `finally` releases WebAssembly memory even on errors.
 
 ### Q: How is data written to the file?
-**[Hard]** `query()` (lines 136–142) runs the statement and, **if it was a write**, calls `saveDb()`:
+**[Hard]** `query()` ([db.js](../../backend/src/config/db.js) lines 87–94) runs the statement and, **if it was a write**, calls `store.persist()`:
 ```js
-// db.js lines 35-45
-export const saveDb = () => {
-  if (inMemory) return;
+// drivers/sqljs.js lines 86-96
+persist: () => {
+  if (!dbPath) return;
   try {
-    if (!fs.existsSync(dbDir)) fs.mkdirSync(dbDir, { recursive: true });
+    fs.mkdirSync(path.dirname(dbPath), { recursive: true });
     const tmp = `${dbPath}.tmp`;
     fs.writeFileSync(tmp, Buffer.from(db.export()));   // 1. serialise whole DB to bytes, write to .tmp
     fs.renameSync(tmp, dbPath);                         // 2. replace the real file in one step
   } catch (err) {
     console.error('Failed to save SQLite DB to disk:', err.message);
   }
-};
+}
 ```
 - `db.export()` returns the complete database as a `Uint8Array` (SQLite file format).
 - Writing to `.tmp` first and then `rename` is the **atomic write** pattern: a rename on the same disk is all-or-nothing, so the real file is always either the full old version or the full new version — **never half-written**.
-- Inside a transaction, `saveDb()` runs only **once, after COMMIT** (line 164), not after each statement.
+- Inside a transaction, saving happens only **once, after COMMIT** (db.js line 116), not after each statement.
 
-### Q: Why does every read and write go through the queue?
+### Q: Why does every read and write go through the queue? (sql.js)
 **[Hard]**
 ```js
-// db.js lines 124-130
+// db.js lines 73-79
 let tail = Promise.resolve();
 const runExclusive = (fn) => {
   const run = tail.then(fn);     // start fn only after everything before it has finished
@@ -356,20 +350,26 @@ Also, running **two servers** on the same file means each has its own memory cop
 
 | Command | File | What it really does |
 | --- | --- | --- |
-| `npm run db:status` | [status.js](../../backend/src/config/status.js) | **Read-only.** Opens the file with its own sql.js instance (does not import `db.js`, so no migration/seed runs), prints `PRAGMA user_version` vs `SCHEMA_VERSION`, pending count and number of backups, then closes. |
+| `npm run db:status` | [status.js](../../backend/src/config/status.js) | **Read-only.** Does not import `db.js`, so no migration or seed runs. Prints the stored schema version vs `SCHEMA_VERSION` (for a file also the pending count and number of backups; for Turso it asks the server). |
 | `npm run db:migrate` | [migrate.js](../../backend/src/config/migrate.js) | Imports `db.js`, which **opens, backs up, migrates, seeds if empty and saves** (that is the normal startup path). Then prints from→to version, backup path and row counts per table. Safe to repeat. |
-| `npm run db:reset` (alias `seed`) | [seed.js](../../backend/src/config/seed.js) | Calls `resetDatabase()` (db.js lines 83–87): closes the DB, creates an **empty** one, runs `initialise()` (all migrations + demo data) and saves, which **replaces the file**. All your data is gone. |
+| `npm run db:reset` (alias `seed`) | [seed.js](../../backend/src/config/seed.js) | Calls `resetDatabase()` (db.js lines 54–58): empties the database, then runs `initialise()` (all migrations + demo data). All your data is gone. A Turso database is only erased with `-- --yes-erase-remote`. |
 
 Run them **while the server is stopped**; otherwise the running server will overwrite the file on its next write.
 
 ### Q: How do the tests avoid touching the real `.db` file?
-**[Basic]** [setupEnv.js](../../backend/tests/setupEnv.js) sets `DB_FILE=':memory:'` before the app is imported. Then `inMemory = true`, `dbPath = null`, `saveDb()` returns immediately, and every Jest test file (Jest gives each file its own module registry) gets a fresh, seeded in-memory database.
+**[Basic]** [setupEnv.js](../../backend/tests/setupEnv.js) sets `DB_FILE=':memory:'` before the app is imported. It also blanks any remote `TURSO_DATABASE_URL`, so tests can never touch the hosted database. Then `dbPath = null`, saving does nothing, and every Jest test file (Jest gives each file its own module registry) gets a fresh, seeded in-memory database.
 
 ### Q: Where is the data stored when the app runs on Vercel?
-**[Intermediate]** Only in memory. On Vercel `env.DB_FILE` is always `:memory:` ([env.js](../../backend/src/config/env.js) line 44, `DB_FILE` is ignored there), because serverless functions have a read-only disk and run as several short-lived instances. On each **cold start** `initialise()` finds no users and runs the seed, with dates relative to "now", so the demo always looks fresh. Visitors can change data, but changes vanish when the instance is recycled, and two parallel instances don't see each other's changes. That is acceptable for a public demo; a permanent deployment needs a persistent disk (single-server mode) or a hosted database such as Turso/libSQL, which would only change `db.js`. See [DEPLOYMENT.md](../ai/DEPLOYMENT.md).
+**[Intermediate]** In Turso, if `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` and `JWT_SECRET` are set in Vercel: the data is permanent and shared by every instance. Without them, only in memory (`DB_FILE` is ignored there, [env.js](../../backend/src/config/env.js) line 55), because serverless disks are read-only and instances are short-lived; each **cold start** then seeds fresh demo data. See [DEPLOYMENT.md](../ai/DEPLOYMENT.md#persistent-database-turso).
+
+### Q: How does the Turso option work?
+**[Intermediate]** Turso is hosted SQLite (libSQL). When `TURSO_DATABASE_URL` is set, `db.js` loads [drivers/libsql.js](../../backend/src/config/drivers/libsql.js) instead of the sql.js driver. Both offer the same functions (`execute`, `begin`, `readVersion`, …) and return the same shapes, so **no repository or service SQL changed**. Differences: nothing is saved by the app; reads may run in parallel; the schema version is kept in a `_schema_version` table because Turso does not allow writing `PRAGMA user_version`; startup checks that foreign keys are enforced. Turso lets only one write transaction run at a time, so a second server instance waits for its turn.
+
+### Q: What changed in the code because the database is now across a network?
+**[Hard]** Every statement became a **round trip** (about 80 ms from Bangladesh to Singapore, instead of microseconds), and a remote transaction has a time limit. Auto-allocate used to run many statements per task, so its time grew with the number of tasks. Now the plan is computed and applied inside one transaction, and `deferWrites(tx)` ([db.js](../../backend/src/config/db.js) lines 129–146) collects all the writes and sends them as **one batch**; the demo seed is batched the same way. The server also runs in the region next to the database (`regions` in [vercel.json](../../vercel.json)).
 
 ### Q: Why sql.js and not the `sqlite3` or `better-sqlite3` npm package?
-**[Intermediate]** Native packages need a C/C++ build or a matching prebuilt binary for the exact Node version and OS. On student and lab machines this often fails (the original project had the same problem with native `bcrypt`, audit defect #2). sql.js is pure WebAssembly: `npm install` always works on Windows, macOS and Linux. The trade-offs are the in-memory model, a full-file write per commit, and no multi-process access — acceptable at this scale, and isolated in `db.js`.
+**[Intermediate]** Native packages need a C/C++ build or a matching prebuilt binary for the exact Node version and OS. On student and lab machines this often fails (the original project had the same problem with native `bcrypt`, audit defect #2). sql.js is pure WebAssembly: `npm install` always works on Windows, macOS and Linux. The trade-offs are the in-memory model, a full-file write per commit, and no multi-process access — acceptable at this scale, isolated in the driver, and avoided completely by switching to Turso.
 
 ### Q: How large can the database grow before this becomes a problem?
-**[Hard]** Each write exports and rewrites the **entire** file, so write cost is O(database size). With a few MB (thousands of tasks) it is milliseconds. At hundreds of MB, every click would rewrite hundreds of MB and memory use would equal the file size. Then you should switch to native SQLite (WAL mode, page-level writes) or PostgreSQL; only `db.js` and some SQL syntax would change.
+**[Hard]** Each write exports and rewrites the **entire** file, so write cost is O(database size). With a few MB (thousands of tasks) it is milliseconds. At hundreds of MB, every click would rewrite hundreds of MB and memory use would equal the file size. Then switch to Turso (already supported, same SQL), native SQLite (WAL mode) or PostgreSQL.

@@ -36,7 +36,7 @@ The system makes allocation **data-driven and explainable** (every score is show
 | Workflow, work logs, comments, attachments, history | Multi-company (multi-tenant) support |
 | Notifications + e-mail (outbox), forgot password | Single sign-on (Google/Microsoft login) |
 | Dashboards, 5 reports, CSV export | Machine-learning predictions |
-| Public demo deployment on Vercel (temporary data) | Persistent cloud database |
+| Public demo deployment on Vercel; persistent cloud database (Turso) | Permanent file storage in the cloud |
 
 The original version had Leave/Payroll menu items with no backend; they were removed (see [AUDIT_REPORT.md](../ai/AUDIT_REPORT.md)).
 
@@ -76,7 +76,7 @@ The original version had Leave/Payroll menu items with no backend; they were rem
 | Part | Technology | Reason |
 | --- | --- | --- |
 | Backend | Node.js + Express 4 (ES modules) | Simple, popular, same language as the frontend |
-| Database | SQLite through **sql.js** (WebAssembly) | No database server to install; one file; real SQL with constraints |
+| Database | SQLite: **sql.js** (WebAssembly) locally, **Turso** (libSQL) when configured | No database server to install; real SQL with constraints; same SQL for the hosted database |
 | Validation | Zod | Declarative schemas, good error messages |
 | Auth | JWT + bcryptjs | Stateless tokens; safe password hashing; pure JS (no native build) |
 | E-mail | nodemailer | Works with any SMTP provider |
@@ -92,34 +92,34 @@ npm install     # one npm workspace: installs backend and frontend
 npm run dev     # API on :5000 and React on :5173
 ```
 There is one lockfile and one optional config file, the root `.env` (template `.env.example`). The same repo also deploys to Vercel as a public demo.
-Open http://localhost:5173 and sign in, for example as `admin@allocate.habibullah.dev` / `password123`. On first start, the database file is created, migrated and filled with demo data automatically ([db.js](../../backend/src/config/db.js) lines 66–83).
+Open http://localhost:5173 and sign in, for example as `admin@allocate.habibullah.dev` / `password@123`. On first start, the database file is created, migrated and filled with demo data automatically ([db.js](../../backend/src/config/db.js) lines 36–50). If `TURSO_DATABASE_URL` is set in `.env`, the same happens in the Turso database instead of a file.
 
 ### Q: What demo data does the system contain?
-**[Basic]** [seedData.js](../../backend/src/config/seedData.js) creates 9 users (1 super admin, 1 admin, 7 employees, one of them `PENDING`), 4 departments, 11 skills, 3 projects (one is members-only), and 15 tasks in every status. This includes an overdue task (task 8), a task nobody is qualified for (task 10, "Video Editing"), and 6 completed tasks with work logs, comments and history. Dates are relative to "now" (`'+5 days'`), so the demo always looks fresh.
+**[Basic]** [seedData.js](../../backend/src/config/seedData.js) creates 9 users (1 super admin, 1 admin, 7 employees, one of them `PENDING`), 4 departments, 11 skills, 3 projects (one is members-only), and 15 tasks in every status. This includes an overdue task (task 8), a task nobody is qualified for (task 10, "Video Editing"), and 6 recently completed tasks with work logs, comments and history. [seedHistory.js](../../backend/src/config/seedHistory.js) adds 33 older rated tasks in an archived project (48 tasks in total) for the performance page. Dates are relative to "now" (`'+5 days'`), so the demo always looks fresh.
 
 ### Q: What are the main limitations of your project?
 **[Intermediate]** Honest list:
-- **Single process, single DB connection** (sql.js). Good for a team of tens of users, not for thousands of concurrent users. Every write re-exports the whole DB file.
+- **Writes run one at a time** in each server process. Good for a team of tens of users, not for thousands. With the default sql.js file, every write also re-exports the whole file.
 - **No real-time updates.** Notifications are polled every 30 s ([AppLayout.jsx](../../frontend/src/components/layout/AppLayout.jsx)).
 - **JWT stored in `localStorage`**, so an XSS bug could steal it (we reduce XSS risk, but an httpOnly cookie would be stronger).
 - **The batch planner is a heuristic** (regret-based greedy), not a proven optimum; capacity ignores holidays and leave.
 - **Weights are fixed constants**, chosen by reasoning, not learned from data.
 - The demo `.db` file is committed to git, and an old `backend/.env` with a development secret is still in the git history (the current `.env` is git-ignored).
-- **The Vercel deployment is a demo**: its database is in memory and reseeded on every cold start.
+- **The Vercel deployment is a demo**: built-in accounts have public passwords, and uploaded files are not kept (without Turso, the data is not kept either).
 - No automated end-to-end browser test is committed (only backend integration tests).
 
 ### Q: What future work would you do?
 **[Intermediate]**
 - Move to PostgreSQL (the repository layer makes this a contained change).
 - WebSockets or Server-Sent Events for live notifications.
-- A persistent hosted database (e.g. Turso/libSQL or PostgreSQL) so the Vercel deployment keeps its data.
+- Cloud object storage for uploaded files and photos.
 - Learn weights from history (which assignments finished on time).
 - httpOnly cookie sessions + CSRF protection; two-factor login.
 - Calendar awareness (holidays, leave) in the deadline-fit calculation.
 - Committed Playwright end-to-end tests in CI.
 
 ### Q: How big is the project?
-**[Basic]** About 6,000 lines of backend source (65 files in `backend/src`), about 1,750 lines of tests (161 integration tests in 13 test files), and about 9,700 lines of React code in 56 files. The database has 18 tables after 6 migrations.
+**[Basic]** About 7,000 lines of backend source (77 files in `backend/src`), about 2,100 lines of tests (185 tests in 15 test files), and about 10,700 lines of React code in 63 files. The database has 19 tables after 8 migrations.
 
 ### Q: What did you personally learn from this project?
 **[Basic]** (Adapt to your own experience.) Good points to mention: designing a layered backend; why transactions matter (and how a shared connection breaks them); writing a state machine; designing a fair, explainable scoring function; secure password and token handling; the transactional outbox pattern for e-mail; writing integration tests that catch real bugs (for example the login backdoor and the privilege-escalation bug).

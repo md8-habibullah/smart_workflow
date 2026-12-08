@@ -51,6 +51,7 @@ import {
 import { Deadline, PriorityBadge, ProficiencyBadge, StatusBadge } from '../../components/badges'
 import TaskFormModal from '../../components/TaskFormModal'
 import TaskAttachments from '../../components/TaskAttachments'
+import { StarInput, Stars } from '../../components/StarRating'
 import { MAGIC_TITLE, MagicIcon, MagicIconSolid, magicButtonClass, magicChipClass } from '../../components/MagicBadge'
 import { usePagedQuery } from '../../lib/usePagedQuery'
 
@@ -87,6 +88,7 @@ function TaskDetail({ task }) {
     queryClient.invalidateQueries({ queryKey: ['tasks'] })
     queryClient.invalidateQueries({ queryKey: ['dashboard'] })
     queryClient.invalidateQueries({ queryKey: ['task-history', task.id] })
+    queryClient.invalidateQueries({ queryKey: ['performance'] })
   }
 
   const remove = useMutation({
@@ -277,6 +279,17 @@ function TaskDetail({ task }) {
             )}
           </Card>
 
+          {task.latestReview && (
+            <Card>
+              <CardHeader title="Manager review" />
+              <Stars value={task.latestReview.rating} />
+              {task.latestReview.note && <p className="mt-2 text-sm text-slate-600">{task.latestReview.note}</p>}
+              <p className="mt-2 text-xs text-slate-500">
+                {task.latestReview.reviewerName}, {timeAgo(task.latestReview.createdAt)}
+              </p>
+            </Card>
+          )}
+
           <Card>
             <CardHeader title="Details" />
             <dl className="space-y-3 text-sm">
@@ -340,11 +353,14 @@ function Row({ label, children }) {
 
 function TransitionModal({ task, to, onClose, onDone }) {
   const [note, setNote] = useState('')
+  const [rating, setRating] = useState(null)
+  const isApproval = task.status === 'REVIEW' && to === 'COMPLETED'
   const mutation = useMutation({
-    mutationFn: () => tasksApi.setStatus(task.id, to, note.trim()),
+    mutationFn: () => tasksApi.setStatus(task.id, to, note.trim(), isApproval ? rating : null),
     onSuccess: (res) => {
       toast.success(res.message || 'Status updated')
       setNote('')
+      setRating(null)
       onDone()
       onClose()
     },
@@ -376,6 +392,12 @@ function TransitionModal({ task, to, onClose, onDone }) {
       }
     >
       <FormError error={mutation.error} />
+      {isApproval && task.assigned_employee_id && (
+        <div className="mb-4">
+          <StarInput value={rating} onChange={setRating} />
+          <p className="mt-1.5 text-xs text-slate-500">Counts towards the quality part of their performance score.</p>
+        </div>
+      )}
       <Field label={needsNote ? 'What needs to change?' : 'Note (optional)'} required={needsNote} className="mt-1">
         {(id) => (
           <Textarea

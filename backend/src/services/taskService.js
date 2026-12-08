@@ -1,5 +1,6 @@
-import { withTransaction, defaultExecutor } from '../config/db.js';
+import { withTransaction, deferWrites, defaultExecutor } from '../config/db.js';
 import * as taskRepository from '../repositories/taskRepository.js';
+import * as reviewRepository from '../repositories/reviewRepository.js';
 import * as projectRepository from '../repositories/projectRepository.js';
 import * as employeeRepository from '../repositories/employeeRepository.js';
 import * as skillRepository from '../repositories/skillRepository.js';
@@ -55,7 +56,13 @@ export const getTaskDetail = async (taskId, user) => {
     taskRepository.getTaskRequiredSkills(taskId),
     taskRepository.getAssignmentHistory(taskId)
   ]);
-  return { ...task, requiredSkills, assignments, allowedTransitions: allowedTransitions(task, user) };
+  const review = await reviewRepository.getLatestForTask(taskId);
+  // Employees only ever see ratings of their own work.
+  const latestReview =
+    review && (user.isAdmin || review.employee_id === user.employeeId)
+      ? { rating: review.rating, note: review.note, reviewerName: review.reviewer_name, createdAt: review.created_at }
+      : null;
+  return { ...task, requiredSkills, assignments, latestReview, allowedTransitions: allowedTransitions(task, user) };
 };
 
 export const allowedTransitions = (task, user) => {
@@ -166,7 +173,7 @@ export const deleteTask = async (taskId) => {
 
 // ------------------------------------------------------------------ status workflow
 
-export const changeStatus = (taskId, newStatus, note, user) =>
+export const changeStatus = (taskId, newStatus, note, user, rating) =>
   withTransaction(async (tx) => {
     const task = await taskRepository.getTaskById(taskId, tx);
     if (!task) throw notFound('Task not found');
@@ -177,6 +184,10 @@ export const changeStatus = (taskId, newStatus, note, user) =>
     if (!actors) throw badRequest(`Invalid status change: ${task.status} → ${newStatus}.`);
     const permitted = (user.isAdmin && actors.includes('admin')) || (actors.includes('assignee') && isAssignee(task, user));
     if (!permitted) throw forbidden(`Only an administrator can move a task from ${task.status} to ${newStatus}.`);
+    const isApproval = task.status === 'REVIEW' && newStatus === 'COMPLETED';
+    if (rating !== undefined && !(isApproval && user.isAdmin && task.assigned_employee_id)) {
+      throw badRequest('A rating can only be given when approving a task');
+    }
 
     if (newStatus === 'IN_PROGRESS' && !task.assigned_employee_id) {
       throw badRequest('Task has no assignee. Assign it before starting work.');
@@ -187,6 +198,10 @@ export const changeStatus = (taskId, newStatus, note, user) =>
     }
 
     await taskRepository.setStatus(taskId, newStatus, tx);
+    // The rating stays out of task history: past assignees can read history, but not other people's ratings.
+    if (rating !== undefined) {
+      await reviewRepository.addReview({ taskId, employeeId: task.assigned_employee_id, reviewerId: user.id, rating, note }, tx);
+    }
     await taskRepository.addHistory(
       taskId,
       user.id,
@@ -201,7 +216,7 @@ export const changeStatus = (taskId, newStatus, note, user) =>
     if (newStatus === 'REVIEW') {
       await notificationRepository.notifyMany(adminIds, 'Task ready for review', `"${task.title}" was submitted for review.`, 'TASK_REVIEW', tx);
     } else if (newStatus === 'COMPLETED') {
-      await notificationRepository.notifyMany([assigneeUser], 'Task approved', `"${task.title}" was marked as completed.`, 'TASK_COMPLETED', tx);
+      await notificationRepository.notifyMany([assigneeUser], 'Task approved', `"${task.title}" was marked as completed${rating ? ` and rated ${rating}/5` : ''}.`, 'TASK_COMPLETED', tx);
     } else if (newStatus === 'IN_PROGRESS' && task.status === 'REVIEW') {
       await notificationRepository.notifyMany([assigneeUser], 'Changes requested', `"${task.title}" needs more work${note ? `: ${note}` : '.'}`, 'TASK_CHANGES_REQUESTED', tx);
     } else if (newStatus === 'CANCELLED') {
@@ -302,14 +317,30 @@ export const autoAssignTask = (taskId, adminUser) =>
  * dryRun returns the plan only; otherwise the plan is computed and applied in
  * one transaction (all assignments succeed or none do).
  */
+/*
+ * The plan was made inside this write transaction, so nothing can have changed since: it is applied
+ * without re-checking task by task, and the writes are sent together. A remote database limits how
+ * long a transaction may stay open, so the number of round trips must not grow with the plan.
+ */
+const applyPlan = async (tx, assignments, adminUser) => {
+  const ids = [...new Set(assignments.map((a) => a.employeeId))];
+  const employees = new Map((await employeeRepository.listByIds(ids, tx)).map((e) => [e.id, e]));
+  const writes = deferWrites(tx);
+  for (const { taskId, taskTitle, employeeId, score } of assignments) {
+    const employee = employees.get(employeeId);
+    await taskRepository.insertAssignment(taskId, employeeId, adminUser.id, writes);
+    await taskRepository.setStatus(taskId, 'ASSIGNED', writes);
+    await taskRepository.addHistory(taskId, adminUser.id, 'AUTO_ASSIGNED', `Assigned to ${describeEmployee(employee)} (score ${Math.round(score)})`, writes);
+    await notificationRepository.createNotification(employee.user_id, 'New task assigned', `You have been assigned "${taskTitle}".`, 'TASK_ASSIGNED', writes);
+  }
+  await writes.flush();
+};
+
 export const autoAllocate = async (taskIds, adminUser, { dryRun = false } = {}) => {
   if (dryRun) return { ...(await planAllocation(taskIds)), applied: false };
   return withTransaction(async (tx) => {
     const plan = await planAllocation(taskIds, tx);
-    for (const item of plan.assignments) {
-      const task = await loadAssignableTask(item.taskId, tx);
-      await assignWithin(tx, task, item.employeeId, adminUser, { force: false, action: 'AUTO_ASSIGNED' });
-    }
+    if (plan.assignments.length) await applyPlan(tx, plan.assignments, adminUser);
     return { ...plan, applied: true };
   });
 };

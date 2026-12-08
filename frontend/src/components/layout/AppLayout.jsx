@@ -6,6 +6,8 @@ import {
   Bell,
   BellOff,
   Building2,
+  DatabaseBackup,
+  KeyRound,
   CheckCheck,
   ChevronDown,
   ChevronsLeft,
@@ -22,6 +24,7 @@ import {
   UserCircle,
   Users,
   X,
+  Gauge,
 } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
 import { dashboardApi, notificationsApi } from '../../lib/endpoints'
@@ -46,15 +49,22 @@ const ADMIN_NAV = [
   { to: '/app/skills', label: 'Skills', icon: Award },
   { to: '/app/approvals', label: 'Users & Approvals', icon: UserCheck, badgeKey: 'pending' },
   { section: 'Insights' },
+  { to: '/app/performance', label: 'Performance', icon: Gauge },
   { to: '/app/reports', label: 'Reports', icon: BarChart3 },
 ]
 
-const SUPER_ADMIN_NAV = [...ADMIN_NAV, { section: 'System' }, { to: '/app/settings/email', label: 'E-mail settings', icon: Mail }]
+const SUPER_ADMIN_NAV = [
+  ...ADMIN_NAV,
+  { section: 'System' },
+  { to: '/app/settings/email', label: 'E-mail settings', icon: Mail },
+  { to: '/app/settings/data', label: 'Demo data', icon: DatabaseBackup },
+]
 
 const EMPLOYEE_NAV = [
   { section: 'Workspace' },
   { to: '/app', label: 'Dashboard', icon: LayoutDashboard, end: true },
   { to: '/app/tasks', label: 'My Tasks', icon: ListTodo },
+  { to: '/app/performance', label: 'My performance', icon: Gauge },
   { to: '/app/projects', label: 'Projects', icon: FolderKanban },
   { section: 'Account' },
   { to: '/app/profile', label: 'Profile & Skills', icon: UserCircle },
@@ -315,6 +325,13 @@ function UserMenu() {
               className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100"
             >
               <UserCircle className="size-4" /> My profile
+            </Link>
+            <Link
+              to="/app/profile#password"
+              onClick={() => setOpen(false)}
+              className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100"
+            >
+              <KeyRound className="size-4" /> Change password
             </Link>
             <button
               type="button"

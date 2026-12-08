@@ -9,6 +9,19 @@ import initSqlJs from 'sql.js';
 import { env } from './env.js';
 import { SCHEMA_VERSION } from './schema.js';
 
+/** Read-only report for a Turso / libSQL database. */
+if (env.TURSO_DATABASE_URL) {
+  const { openLibsql } = await import('./drivers/libsql.js');
+  const store = await openLibsql({ url: env.TURSO_DATABASE_URL, authToken: env.TURSO_AUTH_TOKEN });
+  const version = await store.readVersion();
+  console.log(`Database:        ${env.TURSO_DATABASE_URL}`);
+  console.log(`Schema version:  v${version}`);
+  console.log(`Code expects:    v${SCHEMA_VERSION}`);
+  console.log(version === SCHEMA_VERSION ? 'Status:          up to date' : 'Status:          run "npm run db:migrate"');
+  store.close();
+  process.exit(0);
+}
+
 const dataDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../data');
 const file = path.join(dataDir, env.DB_FILE);
 

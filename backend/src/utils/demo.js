@@ -4,8 +4,9 @@ import { forbidden } from './errors.js';
 /*
  * Public demo guards. On a public deployment anyone can sign in as the
  * built-in demo accounts, so actions that would lock other visitors out
- * (password, role, status, profile of those accounts) or send real e-mail
- * are refused. Accounts that visitors register themselves are unaffected.
+ * (another person resetting a password, role, status, profile of those
+ * accounts) or send real e-mail are refused. Anyone may change the password of
+ * the account they are signed in to. Self-registered accounts are unaffected.
  */
 
 export const DEMO_ACCOUNT_DOMAIN = '@allocate.habibullah.dev';

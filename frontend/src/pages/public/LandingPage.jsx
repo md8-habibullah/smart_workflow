@@ -28,6 +28,7 @@ import { Button, cn } from '../../components/ui'
 import Logo from '../../components/Logo'
 import { GitHubButton, GitHubIcon, OpenSourceSection, REPO_URL, SITE_HOST, SITE_URL } from '../../components/OpenSource'
 import DemoAccounts from '../../components/DemoAccounts'
+import { DEMO_PASSWORD } from '../../lib/demo'
 
 // ------------------------------------------------------------------ content
 
@@ -112,7 +113,7 @@ const ROLES = [
   {
     icon: ShieldCheck,
     role: 'Super Admin',
-    points: ['Everything an admin can do', 'Create admin accounts', 'Change roles of any user', 'Manage other super admins'],
+    points: ['Everything an admin can do', 'Create admin accounts', 'Change roles of any user', 'Reset the demo data any time'],
   },
   {
     icon: UserCog,
@@ -252,7 +253,7 @@ export default function LandingPage() {
             {!signedIn && (
               <p className="mt-5 text-sm text-slate-500">
                 Demo login: <code className="rounded bg-white px-1.5 py-0.5 font-semibold text-slate-800 ring-1 ring-slate-200">admin@allocate.habibullah.dev</code> /{' '}
-                <code className="rounded bg-white px-1.5 py-0.5 font-semibold text-slate-800 ring-1 ring-slate-200">password123</code>
+                <code className="rounded bg-white px-1.5 py-0.5 font-semibold text-slate-800 ring-1 ring-slate-200">{DEMO_PASSWORD}</code>
               </p>
             )}
           </div>
@@ -420,7 +421,7 @@ export default function LandingPage() {
               center={false}
               eyebrow="Live demo"
               title="Sign in with one click"
-              text="The database comes pre-loaded with a realistic team, so every screen has something to show. All accounts share one password."
+              text="The database comes pre-loaded with a realistic team, so every screen has something to show. These accounts share one password."
             />
             <div className="mt-8 rounded-2xl border border-brand-100 bg-brand-50/60 p-5">
               <p className="text-sm font-semibold text-brand-900">Included demo data</p>

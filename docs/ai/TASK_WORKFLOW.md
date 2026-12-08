@@ -41,6 +41,8 @@ stateDiagram-v2
 
 Every action writes a `task_history` row (`CREATED, ASSIGNED, AUTO_ASSIGNED, REASSIGNED, UNASSIGNED, STATUS_CHANGED, WORK_LOGGED, WORK_LOG_DELETED, UPDATED, ATTACHMENT_ADDED, ATTACHMENT_REMOVED`).
 
+**Rating:** when approving (`REVIEW → COMPLETED`) an admin may give 1 to 5 stars; it feeds the [performance score](PERFORMANCE.md).
+
 ## Notifications
 
 Every notification is also e-mailed when the super admin has enabled e-mail and not switched that event off (see [DATABASE.md](DATABASE.md#e-mail-tables)).

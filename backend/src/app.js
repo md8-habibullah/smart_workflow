@@ -8,7 +8,7 @@ import helmet from 'helmet';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { env, IS_VERCEL, isDemoMode, isTest } from './config/env.js';
+import { env, IS_VERCEL, IS_REMOTE_DB, isDemoMode, isTest } from './config/env.js';
 import { SCHEMA_VERSION } from './config/schema.js';
 import authRoutes from './routes/authRoutes.js';
 import adminRoutes from './routes/adminRoutes.js';
@@ -21,6 +21,7 @@ import reportRoutes from './routes/reportRoutes.js';
 import dashboardRoutes from './routes/dashboardRoutes.js';
 import notificationRoutes from './routes/notificationRoutes.js';
 import settingsRoutes from './routes/settingsRoutes.js';
+import performanceRoutes from './routes/performanceRoutes.js';
 import { apiRateLimiter } from './middleware/rateLimiters.js';
 import { serveAvatar } from './controllers/attachmentController.js';
 import { enableOnDemandDelivery } from './services/mailService.js';
@@ -81,6 +82,7 @@ app.get('/api/health', (req, res) => {
     timestamp: new Date().toISOString(),
     environment: env.NODE_ENV,
     demoMode: isDemoMode(),
+    database: IS_REMOTE_DB ? 'turso' : env.TURSO_DATABASE_URL ? 'libsql' : env.DB_FILE === ':memory:' ? 'memory' : 'file',
     author: { name: 'MD. Habibullah Sharif', url: 'https://habibullah.dev', github: 'https://github.com/md8-habibullah' }
   });
 });
@@ -99,6 +101,7 @@ app.use('/api/tasks', taskRoutes);
 app.use('/api/reports', reportRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/settings', settingsRoutes);
+app.use('/api/performance', performanceRoutes);
 
 // Serve the built React app (frontend/dist) when it exists, with SPA fallback,
 // so `npm run build` + `npm start` runs the whole system from one port.

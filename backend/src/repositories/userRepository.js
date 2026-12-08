@@ -1,4 +1,5 @@
 import { defaultExecutor } from '../config/db.js';
+import { toSqlDateTime } from '../utils/dates.js';
 import { withPage } from '../utils/pagination.js';
 
 const PUBLIC_COLUMNS = `
@@ -37,8 +38,9 @@ export const updateApprovalStatus = (userId, adminId, status, rejectionReason = 
 /** Also stamps password_changed_at, which invalidates every token issued before it (see authenticate). */
 export const updatePassword = (userId, passwordHash, ex = defaultExecutor) =>
   ex.query(
-    `UPDATE users SET password_hash = ?, password_changed_at = DATETIME('now'), updated_at = DATETIME('now') WHERE id = ?`,
-    [passwordHash, userId]
+    `UPDATE users SET password_hash = ?, password_changed_at = ?, updated_at = DATETIME('now') WHERE id = ?`,
+    // This server's clock, the one that stamps tokens: a hosted database has its own.
+    [passwordHash, toSqlDateTime(new Date()), userId]
   );
 
 export const updateRole = (userId, role, ex = defaultExecutor) =>

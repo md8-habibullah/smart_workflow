@@ -1,7 +1,9 @@
 import bcrypt from 'bcryptjs';
+import { DEMO_PASSWORD, SUPER_ADMIN, superAdminPassword } from './demoAccounts.js';
+import { toSqlDateTime } from '../utils/dates.js';
 
 /*
- * Versioned schema migrations tracked via PRAGMA user_version.
+ * Versioned schema migrations (PRAGMA user_version, or the _schema_version table on Turso).
  * Each migration runs once, in order, inside its own transaction.
  * Never edit a released migration — append a new one instead.
  */
@@ -20,8 +22,8 @@ const LEGACY_SEED_HASH = '$2b$10$EixZaYVK1fsbw1ZfbX3OXePaWxn96p36WQOEg6Lruj3vjPG
 
 const migrations = [
   // 1 — base schema (CREATE IF NOT EXISTS keeps it safe for databases created before versioning)
-  (db) => {
-    db.exec(`
+  async (db) => {
+    await db.exec(`
       CREATE TABLE IF NOT EXISTS departments (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         name TEXT NOT NULL UNIQUE,
@@ -204,12 +206,12 @@ const migrations = [
   },
 
   // 2 — completion timestamp, extra indexes, one-current-assignment guarantee, legacy seed password repair
-  (db) => {
-    const taskColumns = db.exec('PRAGMA table_info(tasks)')[0].values.map((row) => row[1]);
+  async (db) => {
+    const taskColumns = await db.columns('tasks');
     if (!taskColumns.includes('completed_at')) {
-      db.exec('ALTER TABLE tasks ADD COLUMN completed_at TEXT NULL');
+      await db.exec('ALTER TABLE tasks ADD COLUMN completed_at TEXT NULL');
     }
-    db.exec(`
+    await db.exec(`
       CREATE UNIQUE INDEX IF NOT EXISTS uq_assignments_one_current
         ON task_assignments(task_id) WHERE is_current = 1;
       CREATE INDEX IF NOT EXISTS idx_work_logs_task ON work_logs(task_id);
@@ -217,18 +219,16 @@ const migrations = [
       CREATE INDEX IF NOT EXISTS idx_history_task ON task_history(task_id);
       CREATE INDEX IF NOT EXISTS idx_notifications_user_read ON notifications(user_id, is_read);
     `);
-    const stmt = db.prepare('UPDATE users SET password_hash = ? WHERE password_hash = ?');
-    stmt.run([bcrypt.hashSync('password123', 10), LEGACY_SEED_HASH]);
-    stmt.free();
+    await db.run('UPDATE users SET password_hash = ? WHERE password_hash = ?', [bcrypt.hashSync('password123', 10), LEGACY_SEED_HASH]);
   },
 
   // 3 — file uploads: task attachments and profile photos
-  (db) => {
-    const userColumns = db.exec('PRAGMA table_info(users)')[0].values.map((row) => row[1]);
+  async (db) => {
+    const userColumns = await db.columns('users');
     if (!userColumns.includes('avatar_file')) {
-      db.exec('ALTER TABLE users ADD COLUMN avatar_file TEXT NULL');
+      await db.exec('ALTER TABLE users ADD COLUMN avatar_file TEXT NULL');
     }
-    db.exec(`
+    await db.exec(`
       CREATE TABLE IF NOT EXISTS attachments (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         task_id INTEGER NOT NULL,
@@ -246,12 +246,12 @@ const migrations = [
   },
 
   // 4 — global e-mail configuration, transactional outbox, password-reset tokens, session revocation
-  (db) => {
-    const userColumns = db.exec('PRAGMA table_info(users)')[0].values.map((row) => row[1]);
+  async (db) => {
+    const userColumns = await db.columns('users');
     if (!userColumns.includes('password_changed_at')) {
-      db.exec('ALTER TABLE users ADD COLUMN password_changed_at TEXT NULL');
+      await db.exec('ALTER TABLE users ADD COLUMN password_changed_at TEXT NULL');
     }
-    db.exec(`
+    await db.exec(`
       CREATE TABLE IF NOT EXISTS email_settings (
         id INTEGER PRIMARY KEY CHECK (id = 1),
         enabled INTEGER NOT NULL DEFAULT 0,
@@ -305,19 +305,19 @@ const migrations = [
   },
 
   // 5 — repair: databases that ran an early build of migration 4 lack users.password_changed_at
-  (db) => {
-    const userColumns = db.exec('PRAGMA table_info(users)')[0].values.map((row) => row[1]);
+  async (db) => {
+    const userColumns = await db.columns('users');
     if (!userColumns.includes('password_changed_at')) {
-      db.exec('ALTER TABLE users ADD COLUMN password_changed_at TEXT NULL');
+      await db.exec('ALTER TABLE users ADD COLUMN password_changed_at TEXT NULL');
     }
   },
 
   // 6 — the built-in accounts moved from the old, unowned demo domain to @allocate.habibullah.dev
-  (db) => {
+  async (db) => {
     const OLD = '@smartworkflow.org';
     const NEW = '@allocate.habibullah.dev';
     // Skips an address whose new form is already taken, so the UNIQUE email index can't fail.
-    db.run(
+    await db.run(
       `UPDATE users SET email = SUBSTR(email, 1, LENGTH(email) - ?) || ?
        WHERE LOWER(email) LIKE ?
          AND NOT EXISTS (SELECT 1 FROM users other
@@ -329,28 +329,74 @@ const migrations = [
       ['email_settings', 'reply_to'],
       ['email_outbox', 'to_email']
     ]) {
-      db.run(`UPDATE ${table} SET ${column} = SUBSTR(${column}, 1, LENGTH(${column}) - ?) || ? WHERE LOWER(${column}) LIKE ?`, [
+      await db.run(`UPDATE ${table} SET ${column} = SUBSTR(${column}, 1, LENGTH(${column}) - ?) || ? WHERE LOWER(${column}) LIKE ?`, [
         OLD.length,
         NEW,
         `%${OLD}`
       ]);
     }
-    db.run('UPDATE email_outbox SET text_body = REPLACE(text_body, ?, ?), html_body = REPLACE(html_body, ?, ?)', [OLD, NEW, OLD, NEW]);
+    await db.run('UPDATE email_outbox SET text_body = REPLACE(text_body, ?, ?), html_body = REPLACE(html_body, ?, ?)', [OLD, NEW, OLD, NEW]);
+  },
+
+  // 7 — manager ratings given when a task is approved (employee performance)
+  async (db) => {
+    await db.exec(`
+      CREATE TABLE IF NOT EXISTS task_reviews (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        task_id INTEGER NOT NULL,
+        employee_id INTEGER NOT NULL,
+        reviewer_id INTEGER NOT NULL,
+        rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5),
+        note TEXT NULL,
+        created_at TEXT NOT NULL DEFAULT (DATETIME('now')),
+        FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE,
+        FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE CASCADE,
+        FOREIGN KEY (reviewer_id) REFERENCES users(id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_task_reviews_employee ON task_reviews(employee_id, created_at);
+      CREATE INDEX IF NOT EXISTS idx_task_reviews_task ON task_reviews(task_id);
+    `);
+  },
+
+  // 8 — new passwords for the built-in accounts; the super admin gets its own
+  async (db) => {
+    const accounts = await db.run("SELECT id, email, password_hash FROM users WHERE email LIKE '%@allocate.habibullah.dev'");
+    if (!accounts.length) return; // a new database: the seed sets them
+    const ownerHash = bcrypt.hashSync(superAdminPassword(), 10);
+    const demoHash = bcrypt.hashSync(DEMO_PASSWORD, 10);
+    const hadOldDefault = new Map(); // seeded accounts share one hash, so each is compared once
+    const now = toSqlDateTime(new Date());
+    for (const { id, email, password_hash: hash } of accounts) {
+      const owner = email === SUPER_ADMIN.email;
+      if (!owner && !hadOldDefault.has(hash)) hadOldDefault.set(hash, bcrypt.compareSync('password123', hash));
+      // A password somebody chose for any other account is left alone.
+      if (!owner && !hadOldDefault.get(hash)) continue;
+      await db.run('UPDATE users SET password_hash = ?, password_changed_at = ? WHERE id = ?', [owner ? ownerHash : demoHash, now, id]);
+    }
   }
 ];
 
 export const SCHEMA_VERSION = migrations.length;
 
-export const runMigrations = (db) => {
-  const current = db.exec('PRAGMA user_version')[0].values[0][0];
+const migrationApi = (handle) => ({
+  exec: (sql) => handle.exec(sql),
+  run: (sql, params) => handle.execute(sql, params),
+  columns: async (table) => (await handle.execute(`PRAGMA table_info(${table})`)).map((column) => column.name)
+});
+
+export const runMigrations = async (store) => {
+  const current = await store.readVersion();
   for (let version = current + 1; version <= migrations.length; version++) {
-    db.exec('BEGIN');
+    const handle = await store.begin();
     try {
-      migrations[version - 1](db);
-      db.exec(`PRAGMA user_version = ${version}`);
-      db.exec('COMMIT');
+      // Re-read under the write lock: another server instance may have just applied it.
+      if ((await store.readVersion(handle)) < version) {
+        await migrations[version - 1](migrationApi(handle));
+        await store.writeVersion(handle, version);
+      }
+      await handle.commit();
     } catch (err) {
-      db.exec('ROLLBACK');
+      await handle.rollback();
       throw new Error(`Database migration ${version} failed: ${err.message}`);
     }
   }
